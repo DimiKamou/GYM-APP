@@ -548,6 +548,19 @@ function LogScreenBody() {
     })
   }
 
+  /**
+   * A block loaded from an old day starts each set on that day's numbers — for that movement on
+   * that tool. Changed to another, they stop: 20 kg of dumbbells is no starting point for the bar.
+   * The block and its sets stay; only the priming goes. Streamlit does the same.
+   */
+  function forgetOldDay(blockId: Uuid): void {
+    if (!memo.fromOld[blockId]) return
+    updateMemo((m) => {
+      const { [blockId]: _gone, ...rest } = m.fromOld
+      return { ...m, fromOld: rest }
+    })
+  }
+
   function chooseExercise(exerciseId: Uuid, underGroup: Uuid | null = null): void {
     if (!session || !sessionId) return
     const target = picker?.blockId ?? null
@@ -559,6 +572,7 @@ function LogScreenBody() {
       // the repair for "right numbers, wrong exercise", which is why removing a block can stay
       // restricted to empty ones.
       setBlockExercise.mutate({ sessionId, blockId: target, exerciseId, equipment: fixedTool(exerciseId) })
+      forgetOldDay(target)
       return
     }
     const primary = index.byExercise.get(exerciseId)?.[0]?.group.id ?? null
@@ -808,7 +822,11 @@ function LogScreenBody() {
         onRemove={() => removeBlock(block.id)}
         groups={caps.blockGroups ? groupsOf(block.exerciseId) : []}
         onSetGroup={(groupId) => updateBlock.mutate({ sessionId: session!.id, blockId: block.id, patch: { muscleGroupId: groupId } })}
-        onSetTool={(tool) => updateBlock.mutate({ sessionId: session!.id, blockId: block.id, patch: { equipment: tool } })}
+        onSetTool={(tool) => {
+          updateBlock.mutate({ sessionId: session!.id, blockId: block.id, patch: { equipment: tool } })
+          if (tool !== block.equipment) forgetOldDay(block.id)
+        }}
+        smallBar={caps.programs}
         lastDay={lastDayOf(block)}
         target={item ? targetText(item, locale) : null}
         fromOld={old ? `${t('log.fromOld', { day: old.label })}: ${setsSummary(old.sets.map((s, i) => ({ ...s, id: String(i), position: i, doneAt: 'x' }) as WorkoutSet), locale)}` : null}

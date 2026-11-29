@@ -206,6 +206,36 @@ describe('starting from somewhere', () => {
     expect(textOf(host)).toContain(i18n.t('log.fromOld', { day: '' }).trim())
   })
 
+  it('lets a loaded exercise change its tool in place, and stops priming it with the old day', async () => {
+    const sessionId = await newSession()
+    const host = renderLog(sessionId)
+    await settle()
+    await click(buttonWithText(host, i18n.t('log.loadOldDay')))
+    await click(buttonWithText(document.body, i18n.t('log.loadThis')))
+    await settle()
+
+    const before = await repo.getSessionTree(GYM, sessionId)
+    const fromOldLabel = i18n.t('log.fromOld', { day: '' }).trim()
+    const count = (text: string) => text.split(fromOldLabel).length - 1
+    const loadedCards = count(textOf(host))
+    const select = host.querySelector<HTMLSelectElement>('select')
+    if (!select) throw new Error('no tool list on a loaded exercise')
+    const first = before?.blocks[0]
+    const other = Array.from(select.options).map((o) => o.value).find((v) => v !== select.value) ?? 'dumbbell'
+    act(() => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set
+      setter?.call(select, other)
+      select.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await settle()
+
+    const after = await repo.getSessionTree(GYM, sessionId)
+    expect(after?.blocks).toHaveLength(before?.blocks.length ?? 0)
+    expect(after?.blocks.find((b) => b.id === first?.id)?.equipment).toBe(other)
+    // That card no longer offers the old day's numbers; the others still do.
+    expect(count(textOf(host))).toBe(loadedCards - 1)
+  })
+
   it('offers the programme’s next day and fills the workout with its targets', async () => {
     const store = programStoreOf(repo)
     if (!store) throw new Error('local repo has no programmes')

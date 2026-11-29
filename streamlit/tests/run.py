@@ -3127,6 +3127,74 @@ def test_a_new_workout_loads_an_old_day() -> None:
           f"{at.text_input(key=f'log_kg_{first}').value} {at.number_input(key=f'log_reps_{first}').value}")
 
 
+def test_a_loaded_exercise_can_be_changed_after_it_is_in() -> None:
+    """An old day loaded on the bar, done today on dumbbells: the block changes, nothing is re-added."""
+    _fresh_workout_open()
+    _past_workout("old1", "2026-08-27", [
+        ("e-bar", "barbell", [("60.00", 12, True), ("65.00", 10, True)]),
+    ])
+    import streamlit as st
+    st.cache_data.clear()
+    at = open_log()
+    pick = at.selectbox(key=f"log_load_pick_{state.SESSION}")
+    pick.set_value(next(i for i, label in enumerate(pick.options) if "27 Αυγ" in label)).run()
+    press(at, "log_load_go")
+    block = sorted(state.rows("blocks", session_id=state.SESSION), key=lambda b: b["position"])[0]
+    bid = str(block["id"])
+
+    press(at, f"log_fix_{bid}")
+    check("the panel offers the change", "Αλλαγή άσκησης" in "\n".join(_lines(at)), "\n".join(_lines(at))[:600])
+    tool = at.radio(key=f"log_chg_tool_{bid}_e-bar")
+    check("on the tool it was loaded with", tool.value == "barbell", str(tool.value))
+    tool.set_value("dumbbell").run()
+    press(at, f"log_chg_save_{bid}")
+    after = state.rows("blocks", id=bid)[0]
+    check("the same block, now on dumbbells", after["exercise_id"] == "e-bar" and after.get("equipment") == "dumbbell",
+          str(after))
+    check("still one block: nothing removed and added again",
+          len(state.rows("blocks", session_id=state.SESSION)) == 1)
+    body = "\n".join(_lines(at))
+    check("the barbell numbers stop priming the boxes", "Από Πέμ 27 Αυγ" not in body, body[:600])
+
+    # Another movement that offers a choice: nothing preselected, and saving refuses until one is picked.
+    press(at, f"log_fix_{bid}") if not at.session_state[f"log_fix_open_{bid}"] else None
+    at.selectbox(key=f"log_chg_ex_{bid}").set_value(state.CHOICE).run()
+    check("a choice exercise asks for its tool", at.radio(key=f"log_chg_tool_{bid}_{state.CHOICE}").value is None)
+    press(at, f"log_chg_save_{bid}")
+    check("and refuses without one", state.rows("blocks", id=bid)[0]["exercise_id"] == "e-bar")
+    at.radio(key=f"log_chg_tool_{bid}_{state.CHOICE}").set_value("smith").run()
+    press(at, f"log_chg_save_{bid}")
+    after = state.rows("blocks", id=bid)[0]
+    check("then takes it", after["exercise_id"] == state.CHOICE and after.get("equipment") == "smith", str(after))
+
+
+def test_a_changed_exercise_keeps_its_sets_but_not_their_unit() -> None:
+    """Sets in kilos stay with the block; a movement measured in reps alone is refused for them."""
+    import streamlit as st
+
+    state.reset()
+    st.cache_data.clear()
+    at = open_log()
+    bid = state.BLOCK
+    # The seeded workout: Bench Press on the bar, with a set in kilos already logged.
+    before = [r for r in state.STORE["sets"] if r["block_id"] == bid and not r.get("deleted_at")]
+    check("the block starts with its set", len(before) >= 1, str(before))
+    press(at, f"log_fix_{bid}")
+    at.selectbox(key=f"log_chg_ex_{bid}").set_value("e-pullup").run()
+    press(at, f"log_chg_save_{bid}")
+    check("a bodyweight movement is refused for sets in kilos",
+          state.rows("blocks", id=bid)[0]["exercise_id"] == "e-bar", str(state.rows("blocks", id=bid)[0]))
+    at.selectbox(key=f"log_chg_ex_{bid}").set_value("e-db").run()
+    radio_key = f"log_chg_tool_{bid}_e-db"
+    if any(r.key == radio_key for r in at.radio):
+        at.radio(key=radio_key).set_value("dumbbell").run()
+    press(at, f"log_chg_save_{bid}")
+    after = [r for r in state.STORE["sets"] if r["block_id"] == bid and not r.get("deleted_at")]
+    check("one measured the same way is taken", state.rows("blocks", id=bid)[0]["exercise_id"] == "e-db")
+    check("and every set stays, with its author", [(r["id"], r.get("created_by")) for r in after]
+          == [(r["id"], r.get("created_by")) for r in before], f"{before} {after}")
+
+
 def main() -> int:
     tests = [value for name, value in sorted(globals().items()) if name.startswith("test_")]
     for test in tests:

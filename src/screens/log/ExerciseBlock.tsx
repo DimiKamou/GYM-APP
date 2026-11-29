@@ -9,6 +9,7 @@ import type { Block, Equipment, Exercise, SetKind, Uuid, WorkoutSet } from '@/do
 import { Button, Card, CategoryPill, Chip, Icon, Segmented } from '@/ui'
 import { exerciseName } from '@/screens/log/ExercisePicker'
 import { SetRow, type SetField } from '@/screens/log/SetRow'
+import { offeredTools, withSmallBar } from '@/domain/equipment'
 
 /**
  * One exercise inside the session: its name, what this athlete did last time, its sets.
@@ -41,6 +42,8 @@ export interface ExerciseBlockProps {
   groups?: ReadonlyArray<{ id: Uuid; name: string }>
   onSetGroup?: (groupId: Uuid | null) => void
   onSetTool?: (equipment: Equipment) => void
+  /** 013 has run: «Μικρή μπάρα» is offered beside «Μπάρα», as in the picker and in Streamlit. */
+  smallBar?: boolean
   /** The whole day's sets the last time, «60×12, 65×10, 70×8», on this exercise and tool. */
   lastDay?: string | null
   /** What the programme prescribes for this block (013): «3×12 · 60 kg». */
@@ -121,6 +124,7 @@ export function ExerciseBlock({
   groups = [],
   onSetGroup,
   onSetTool,
+  smallBar = false,
   lastDay,
   target,
   fromOld,
@@ -142,7 +146,13 @@ export function ExerciseBlock({
   const implement = blockEquipment(block, exercise)
   // A choice of tools is asked, never guessed: nothing is preselected for «Bench Press», and
   // 40 kg of dumbbells must never read as 40 kg on the bar (CLAUDE.md).
-  const tools = exercise?.equipmentOptions && exercise.equipmentOptions.length >= 2 ? exercise.equipmentOptions : []
+  const tools = withSmallBar(
+    exercise?.equipmentOptions && exercise.equipmentOptions.length >= 2 ? exercise.equipmentOptions : [],
+    smallBar,
+  )
+  // An exercise from before 011 never said what it is done with, so any tool may be the right
+  // correction — as in Streamlit. A list, not sixteen chips: it is a fix, not a choice made every set.
+  const anyTool = exercise && !exercise.equipmentOptions ? withSmallBar(offeredTools(exercise), smallBar) : []
   const groupChoice = groups.length >= 2 && onSetGroup
   const chosenGroup = block.muscleGroupId ?? groups[0]?.id ?? null
 
@@ -227,6 +237,32 @@ export function ExerciseBlock({
             </Chip>
           ))}
         </div>
+      ) : null}
+
+      {anyTool.length > 0 && onSetTool ? (
+        <label style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: 'var(--th-text-sm)', color: 'var(--th-muted)' }}>
+          <span>{t('log.tool')}</span>
+          <select
+            value={block.equipment ?? exercise?.equipment ?? ''}
+            onChange={(event) => onSetTool(event.target.value as Equipment)}
+            style={{
+              minHeight: 44,
+              flex: '1 1 auto',
+              borderRadius: 'var(--th-r-sm)',
+              border: '1px solid var(--th-line)',
+              background: 'var(--th-surface)',
+              color: 'var(--th-ink)',
+              padding: '0 10px',
+              fontSize: 'var(--th-text-base)',
+            }}
+          >
+            {anyTool.map((tool) => (
+              <option key={tool} value={tool}>
+                {t(`equipmentTypes.${tool}`)}
+              </option>
+            ))}
+          </select>
+        </label>
       ) : null}
 
       {groupChoice ? (

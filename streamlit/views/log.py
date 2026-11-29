@@ -1326,6 +1326,145 @@ def _fold(block_id: str, closed: bool) -> None:
     st.session_state[_OPEN_BLOCKS] = chosen
 
 
+def _update_block(gym_id: str, block_id: str, values: dict[str, Any]) -> int:
+    rows = (
+        db.client()
+        .table("blocks")
+        .update(values)
+        .eq("gym_id", gym_id)
+        .eq("id", block_id)
+        .execute()
+        .data
+        or []
+    )
+    return len(rows)
+
+
+def _block_change(
+    gym_id: str,
+    session_id: str,
+    block: dict[str, Any],
+    exercise: dict[str, Any] | None,
+    rows: list[dict[str, Any]],
+    kind: str,
+) -> None:
+    """Correct an exercise already in the workout: which movement, on which όργανο, for which group.
+
+    The case it exists for: a day loaded from an old workout, done today on
+    dumbbells instead of the bar. Removing the block and adding it again lost
+    the old day's numbers; this keeps the block, its sets and their author.
+
+    The tool list is the exercise's own (011), with «Μικρή μπάρα» beside «Μπάρα»
+    once 013 has run — the same list the picker offers. An exercise that offers
+    a choice gets nothing preselected when it is new here, exactly as when it is
+    added: 40 kg of dumbbells must never be saved as 40 kg on the bar by default.
+
+    The sets stay. They are only refused a movement measured another way:
+    eight reps of bench press do not become eight seconds of plank.
+    """
+    block_id = str(block["id"])
+    current_id = str(block.get("exercise_id") or "")
+    current_tool = str(block.get("equipment") or "")
+    try:
+        choices = list(_pickable_rows(gym_id))
+    except Exception as exc:
+        st.caption(f"Ο κατάλογος δεν φορτώθηκε: {exc}")
+        return
+    if exercise is not None and all(str(r["id"]) != current_id for r in choices):
+        # A retired or merged exercise still names this block; keep it selectable.
+        choices.insert(0, exercise)
+    choices.sort(key=lambda r: fmt.fold(fmt.exercise_name(r)))
+    by_id = {str(r["id"]): r for r in choices}
+    ids = list(by_id)
+
+    st.markdown("**Αλλαγή άσκησης**")
+    chosen_id = st.selectbox(
+        "Άσκηση",
+        options=ids,
+        index=ids.index(current_id) if current_id in ids else None,
+        format_func=lambda i: fmt.exercise_name(by_id.get(i)),
+        key=f"log_chg_ex_{block_id}",
+    )
+    chosen = by_id.get(str(chosen_id or ""))
+    same_exercise = str(chosen_id or "") == current_id
+
+    tools = exercises.offered_tools(gym_id, chosen)
+    labels = exercises.tool_labels(gym_id)
+    tool: str = ""
+    if len(tools) > 1:
+        known = exercises.implement_of(chosen, current_tool if same_exercise else "")
+        default = tools.index(known) if known in tools else (None if exercises.is_choice(chosen) else 0)
+        # The exercise is in the key: a new movement asks its own question afresh.
+        picked = st.radio(
+            "Όργανο",
+            options=tools,
+            index=default,
+            format_func=lambda key: labels.get(key) or exercises.EQUIPMENT_LABELS.get(key, key),
+            horizontal=True,
+            key=f"log_chg_tool_{block_id}_{chosen_id}",
+        )
+        tool = str(picked or "")
+    elif tools:
+        tool = tools[0]
+        st.caption(f"Όργανο: {labels.get(tool) or exercises.EQUIPMENT_LABELS.get(tool, tool)}")
+
+    group: str | None = None
+    if block_columns.ready(gym_id) and chosen is not None:
+        filed = _exercise_groups(gym_id, str(chosen["id"]))
+        if len(filed) > 1:
+            group_ids = [g for g, _ in filed]
+            names = dict(filed)
+            current_group = str(block.get("muscle_group_id") or "")
+            group = st.selectbox(
+                "Μετράει για",
+                options=group_ids,
+                index=group_ids.index(current_group) if same_exercise and current_group in group_ids else 0,
+                format_func=lambda g: names.get(g, g),
+                key=f"log_chg_group_{block_id}_{chosen_id}",
+            )
+
+    if not st.button("Αποθήκευση αλλαγής", key=f"log_chg_save_{block_id}"):
+        return
+    if chosen is None:
+        ui.notice(_NOTICE, "error", "Διάλεξε άσκηση.")
+        st.rerun()
+    if len(tools) > 1 and not tool:
+        ui.notice(_NOTICE, "error", "Διάλεξε όργανο: η άσκηση γίνεται με περισσότερα από ένα.")
+        st.rerun()
+    if rows and not same_exercise:
+        new_kind = _kind_of([], chosen, tool)
+        if new_kind != kind:
+            ui.notice(
+                _NOTICE,
+                "error",
+                f"Τα σετ είναι σε {_KIND_LABELS.get(kind, kind)} και η «{fmt.exercise_name(chosen)}» "
+                f"μετριέται σε {_KIND_LABELS.get(new_kind, new_kind)}. Διάλεξε άσκηση που μετριέται το ίδιο.",
+            )
+            st.rerun()
+
+    values: dict[str, Any] = {"exercise_id": str(chosen["id"]), "equipment": tool or None}
+    if group is not None:
+        values["muscle_group_id"] = group
+    elif block_columns.ready(gym_id) and not same_exercise:
+        # The old exercise's group means nothing for the new one.
+        values["muscle_group_id"] = None
+    try:
+        touched = _update_block(gym_id, block_id, values)
+    except Exception as exc:
+        ui.notice(_NOTICE, "error", f"Η αλλαγή δεν αποθηκεύτηκε: {exc}")
+        st.rerun()
+    if not touched:
+        ui.notice(_NOTICE, "error", "Η αλλαγή δεν αποθηκεύτηκε. Δοκίμασε ξανά.")
+        st.rerun()
+    if not same_exercise or tool != exercises.implement_of(exercise, current_tool):
+        # The old day's numbers were for the old movement or tool: 20 kg dumbbells are not
+        # a starting point for the bar. The block keeps its sets; the boxes stop being primed.
+        st.session_state.pop(_LOADED + block_id, None)
+    _clear_workout_caches(gym_id, session_id)
+    ui.notice(_NOTICE, "ok", f"Αλλαγή: {_labelled(chosen, tool)}")
+    st.rerun()
+
+
 def _save_block_note(gym_id: str, block_id: str, note: str) -> int:
     rows = (
         db.client()
@@ -1383,8 +1522,9 @@ def _block_edit(
     session_author: Any,
     block_note: str = "",
     label: str = "",
+    block: dict[str, Any] | None = None,
 ) -> None:
-    """Take a set back, write on the exercise, or take the whole exercise out.
+    """Change the exercise or its όργανο, take a set back, write on it, or take it out.
 
     Behind a closed expander and not beside «Καταχώρηση σετ», which is the
     button the same thumb is aiming at forty times an hour. Nothing here asks
@@ -1396,13 +1536,16 @@ def _block_edit(
     # another.
     open_key = f"log_fix_open_{block_id}"
     if st.button(
-        "Κλείσιμο" if st.session_state.get(open_key) else "Σχόλιο / αφαίρεση άσκησης",
+        "Κλείσιμο" if st.session_state.get(open_key) else "Αλλαγή / σχόλιο / αφαίρεση",
         key=f"log_fix_{block_id}",
     ):
         st.session_state[open_key] = not st.session_state.get(open_key)
         st.rerun()
 
     if st.session_state.get(open_key):
+        if block is not None:
+            _block_change(gym_id, session_id, block, exercise, rows, kind)
+            st.divider()
         _block_note_form(gym_id, session_id, block_id, block_note)
         if rows:
             st.divider()
@@ -1706,7 +1849,7 @@ def _block_card(
 
         _block_edit(
             gym_id, session_id, athlete_id, block_id, exercise, rows, kind, names,
-            session_author, str(block.get("note") or ""), label,
+            session_author, str(block.get("note") or ""), label, block,
         )
 
         # The first set starts on the prescription; every one after it on the
