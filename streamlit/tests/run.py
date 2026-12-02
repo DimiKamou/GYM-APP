@@ -2164,7 +2164,9 @@ def test_the_log_opens_with_the_last_three_workouts() -> None:
     lines = _lines(at)
     check("the section names how many, always on screen",
           "**Οι 3 τελευταίες προπονήσεις**" in lines, str(lines[:6]))
-    check("each workout is a small box that pops up", len(at.get("popover")) == 3,
+    check("each workout is a small box that pops up",
+          # Three workouts, and «+ Αθλητής» above the log.
+          len(at.get("popover")) == 4,
           str(len(at.get("popover"))))
 
     headings = [line for line in lines if line.startswith("**") and " · " in line]
@@ -3125,6 +3127,109 @@ def test_a_new_workout_loads_an_old_day() -> None:
     check("set 2 starts on the old set 2", at.text_input(key=f"log_kg_{first}").value == "65"
           and at.number_input(key=f"log_reps_{first}").value == 10,
           f"{at.text_input(key=f'log_kg_{first}').value} {at.number_input(key=f'log_reps_{first}').value}")
+
+
+def test_a_loaded_exercise_can_be_changed_after_it_is_in() -> None:
+    """An old day loaded on the bar, done today on dumbbells: the block changes, nothing is re-added."""
+    _fresh_workout_open()
+    _past_workout("old1", "2026-08-27", [
+        ("e-bar", "barbell", [("60.00", 12, True), ("65.00", 10, True)]),
+    ])
+    import streamlit as st
+    st.cache_data.clear()
+    at = open_log()
+    pick = at.selectbox(key=f"log_load_pick_{state.SESSION}")
+    pick.set_value(next(i for i, label in enumerate(pick.options) if "27 Αυγ" in label)).run()
+    press(at, "log_load_go")
+    block = sorted(state.rows("blocks", session_id=state.SESSION), key=lambda b: b["position"])[0]
+    bid = str(block["id"])
+
+    press(at, f"log_fix_{bid}")
+    check("the panel offers the change", "Αλλαγή άσκησης" in "\n".join(_lines(at)), "\n".join(_lines(at))[:600])
+    tool = at.radio(key=f"log_chg_tool_{bid}_e-bar")
+    check("on the tool it was loaded with", tool.value == "barbell", str(tool.value))
+    tool.set_value("dumbbell").run()
+    press(at, f"log_chg_save_{bid}")
+    after = state.rows("blocks", id=bid)[0]
+    check("the same block, now on dumbbells", after["exercise_id"] == "e-bar" and after.get("equipment") == "dumbbell",
+          str(after))
+    check("still one block: nothing removed and added again",
+          len(state.rows("blocks", session_id=state.SESSION)) == 1)
+    body = "\n".join(_lines(at))
+    check("the barbell numbers stop priming the boxes", "Από Πέμ 27 Αυγ" not in body, body[:600])
+
+    # Another movement that offers a choice: nothing preselected, and saving refuses until one is picked.
+    press(at, f"log_fix_{bid}") if not at.session_state[f"log_fix_open_{bid}"] else None
+    at.selectbox(key=f"log_chg_ex_{bid}").set_value(state.CHOICE).run()
+    check("a choice exercise asks for its tool", at.radio(key=f"log_chg_tool_{bid}_{state.CHOICE}").value is None)
+    press(at, f"log_chg_save_{bid}")
+    check("and refuses without one", state.rows("blocks", id=bid)[0]["exercise_id"] == "e-bar")
+    at.radio(key=f"log_chg_tool_{bid}_{state.CHOICE}").set_value("smith").run()
+    press(at, f"log_chg_save_{bid}")
+    after = state.rows("blocks", id=bid)[0]
+    check("then takes it", after["exercise_id"] == state.CHOICE and after.get("equipment") == "smith", str(after))
+
+
+def test_a_changed_exercise_keeps_its_sets_but_not_their_unit() -> None:
+    """Sets in kilos stay with the block; a movement measured in reps alone is refused for them."""
+    import streamlit as st
+
+    state.reset()
+    st.cache_data.clear()
+    at = open_log()
+    bid = state.BLOCK
+    # The seeded workout: Bench Press on the bar, with a set in kilos already logged.
+    before = [r for r in state.STORE["sets"] if r["block_id"] == bid and not r.get("deleted_at")]
+    check("the block starts with its set", len(before) >= 1, str(before))
+    press(at, f"log_fix_{bid}")
+    at.selectbox(key=f"log_chg_ex_{bid}").set_value("e-pullup").run()
+    press(at, f"log_chg_save_{bid}")
+    check("a bodyweight movement is refused for sets in kilos",
+          state.rows("blocks", id=bid)[0]["exercise_id"] == "e-bar", str(state.rows("blocks", id=bid)[0]))
+    at.selectbox(key=f"log_chg_ex_{bid}").set_value("e-db").run()
+    radio_key = f"log_chg_tool_{bid}_e-db"
+    if any(r.key == radio_key for r in at.radio):
+        at.radio(key=radio_key).set_value("dumbbell").run()
+    press(at, f"log_chg_save_{bid}")
+    after = [r for r in state.STORE["sets"] if r["block_id"] == bid and not r.get("deleted_at")]
+    check("one measured the same way is taken", state.rows("blocks", id=bid)[0]["exercise_id"] == "e-db")
+    check("and every set stays, with its author", [(r["id"], r.get("created_by")) for r in after]
+          == [(r["id"], r.get("created_by")) for r in before], f"{before} {after}")
+
+
+def test_two_athletes_train_at_once_each_on_their_own_sheet() -> None:
+    """A personal session for two: two workouts as tabs, never one shared session."""
+    import streamlit as st
+
+    state.reset()
+    state.STORE["athletes"].append(
+        {"id": "a2", "gym_id": state.GYM, "full_name": "Μαρία Παππά", "plan_phase": None,
+         "plan_focus": None, "coach_membership_id": state.OWNER, "deleted_at": None})
+    st.cache_data.clear()
+    at = open_log()
+    check("one athlete: no tab strip", not [w for w in at.button_group if (w.key or "").startswith("log_tabs_")])
+
+    at.selectbox(key="log_tab_add_pick").set_value("a2").run()
+    press(at, "log_tab_add_go")
+    theirs = [r for r in state.STORE["sessions"] if r["athlete_id"] == "a2"]
+    check("the second athlete got a workout of their own", len(theirs) == 1, str(theirs))
+    second = str(theirs[0]["id"]) if theirs else ""
+    check("and it is the one on screen", at.session_state["session_id"] == second
+          and "Μαρία Παππά" in texts(at), texts(at)[:200])
+    tabs = at.button_group(key=f"log_tabs_{second}")
+    check("both are tabs", list(tabs.options) == [state.SESSION, second] or len(tabs.options) == 2, str(tabs.options))
+
+    tabs.set_value(state.SESSION).run()
+    check("one tap back to the first athlete's workout",
+          at.session_state["session_id"] == state.SESSION and "Δημήτρης Καμουτσής" in texts(at), texts(at)[:200])
+    check("the first workout still belongs to the first athlete",
+          state.rows("sessions", id=state.SESSION)[0]["athlete_id"] == state.ATHLETE)
+
+    press(at, f"log_tab_close_{state.SESSION}")
+    check("closing a tab moves to the other athlete", at.session_state["session_id"] == second, str(at.session_state["session_id"]))
+    check("and leaves the closed workout open, not finished",
+          state.rows("sessions", id=state.SESSION)[0]["status"] == "active")
+    check("one tab left: no strip", not [w for w in at.button_group if (w.key or "").startswith("log_tabs_")])
 
 
 def main() -> int:

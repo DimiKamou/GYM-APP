@@ -44,6 +44,7 @@ import streamlit as st
 
 from lib import blocks as block_columns
 from lib import db, exercises, fmt, gym, history, nav, programs, recap, ui
+from lib import open_workouts
 
 # How far back the "last time" lookup reads. It is a window, not the whole
 # history, because the session ids go into a PostgREST `in.(…)` filter and a URL
@@ -1326,6 +1327,145 @@ def _fold(block_id: str, closed: bool) -> None:
     st.session_state[_OPEN_BLOCKS] = chosen
 
 
+def _update_block(gym_id: str, block_id: str, values: dict[str, Any]) -> int:
+    rows = (
+        db.client()
+        .table("blocks")
+        .update(values)
+        .eq("gym_id", gym_id)
+        .eq("id", block_id)
+        .execute()
+        .data
+        or []
+    )
+    return len(rows)
+
+
+def _block_change(
+    gym_id: str,
+    session_id: str,
+    block: dict[str, Any],
+    exercise: dict[str, Any] | None,
+    rows: list[dict[str, Any]],
+    kind: str,
+) -> None:
+    """Correct an exercise already in the workout: which movement, on which όργανο, for which group.
+
+    The case it exists for: a day loaded from an old workout, done today on
+    dumbbells instead of the bar. Removing the block and adding it again lost
+    the old day's numbers; this keeps the block, its sets and their author.
+
+    The tool list is the exercise's own (011), with «Μικρή μπάρα» beside «Μπάρα»
+    once 013 has run — the same list the picker offers. An exercise that offers
+    a choice gets nothing preselected when it is new here, exactly as when it is
+    added: 40 kg of dumbbells must never be saved as 40 kg on the bar by default.
+
+    The sets stay. They are only refused a movement measured another way:
+    eight reps of bench press do not become eight seconds of plank.
+    """
+    block_id = str(block["id"])
+    current_id = str(block.get("exercise_id") or "")
+    current_tool = str(block.get("equipment") or "")
+    try:
+        choices = list(_pickable_rows(gym_id))
+    except Exception as exc:
+        st.caption(f"Ο κατάλογος δεν φορτώθηκε: {exc}")
+        return
+    if exercise is not None and all(str(r["id"]) != current_id for r in choices):
+        # A retired or merged exercise still names this block; keep it selectable.
+        choices.insert(0, exercise)
+    choices.sort(key=lambda r: fmt.fold(fmt.exercise_name(r)))
+    by_id = {str(r["id"]): r for r in choices}
+    ids = list(by_id)
+
+    st.markdown("**Αλλαγή άσκησης**")
+    chosen_id = st.selectbox(
+        "Άσκηση",
+        options=ids,
+        index=ids.index(current_id) if current_id in ids else None,
+        format_func=lambda i: fmt.exercise_name(by_id.get(i)),
+        key=f"log_chg_ex_{block_id}",
+    )
+    chosen = by_id.get(str(chosen_id or ""))
+    same_exercise = str(chosen_id or "") == current_id
+
+    tools = exercises.offered_tools(gym_id, chosen)
+    labels = exercises.tool_labels(gym_id)
+    tool: str = ""
+    if len(tools) > 1:
+        known = exercises.implement_of(chosen, current_tool if same_exercise else "")
+        default = tools.index(known) if known in tools else (None if exercises.is_choice(chosen) else 0)
+        # The exercise is in the key: a new movement asks its own question afresh.
+        picked = st.radio(
+            "Όργανο",
+            options=tools,
+            index=default,
+            format_func=lambda key: labels.get(key) or exercises.EQUIPMENT_LABELS.get(key, key),
+            horizontal=True,
+            key=f"log_chg_tool_{block_id}_{chosen_id}",
+        )
+        tool = str(picked or "")
+    elif tools:
+        tool = tools[0]
+        st.caption(f"Όργανο: {labels.get(tool) or exercises.EQUIPMENT_LABELS.get(tool, tool)}")
+
+    group: str | None = None
+    if block_columns.ready(gym_id) and chosen is not None:
+        filed = _exercise_groups(gym_id, str(chosen["id"]))
+        if len(filed) > 1:
+            group_ids = [g for g, _ in filed]
+            names = dict(filed)
+            current_group = str(block.get("muscle_group_id") or "")
+            group = st.selectbox(
+                "Μετράει για",
+                options=group_ids,
+                index=group_ids.index(current_group) if same_exercise and current_group in group_ids else 0,
+                format_func=lambda g: names.get(g, g),
+                key=f"log_chg_group_{block_id}_{chosen_id}",
+            )
+
+    if not st.button("Αποθήκευση αλλαγής", key=f"log_chg_save_{block_id}"):
+        return
+    if chosen is None:
+        ui.notice(_NOTICE, "error", "Διάλεξε άσκηση.")
+        st.rerun()
+    if len(tools) > 1 and not tool:
+        ui.notice(_NOTICE, "error", "Διάλεξε όργανο: η άσκηση γίνεται με περισσότερα από ένα.")
+        st.rerun()
+    if rows and not same_exercise:
+        new_kind = _kind_of([], chosen, tool)
+        if new_kind != kind:
+            ui.notice(
+                _NOTICE,
+                "error",
+                f"Τα σετ είναι σε {_KIND_LABELS.get(kind, kind)} και η «{fmt.exercise_name(chosen)}» "
+                f"μετριέται σε {_KIND_LABELS.get(new_kind, new_kind)}. Διάλεξε άσκηση που μετριέται το ίδιο.",
+            )
+            st.rerun()
+
+    values: dict[str, Any] = {"exercise_id": str(chosen["id"]), "equipment": tool or None}
+    if group is not None:
+        values["muscle_group_id"] = group
+    elif block_columns.ready(gym_id) and not same_exercise:
+        # The old exercise's group means nothing for the new one.
+        values["muscle_group_id"] = None
+    try:
+        touched = _update_block(gym_id, block_id, values)
+    except Exception as exc:
+        ui.notice(_NOTICE, "error", f"Η αλλαγή δεν αποθηκεύτηκε: {exc}")
+        st.rerun()
+    if not touched:
+        ui.notice(_NOTICE, "error", "Η αλλαγή δεν αποθηκεύτηκε. Δοκίμασε ξανά.")
+        st.rerun()
+    if not same_exercise or tool != exercises.implement_of(exercise, current_tool):
+        # The old day's numbers were for the old movement or tool: 20 kg dumbbells are not
+        # a starting point for the bar. The block keeps its sets; the boxes stop being primed.
+        st.session_state.pop(_LOADED + block_id, None)
+    _clear_workout_caches(gym_id, session_id)
+    ui.notice(_NOTICE, "ok", f"Αλλαγή: {_labelled(chosen, tool)}")
+    st.rerun()
+
+
 def _save_block_note(gym_id: str, block_id: str, note: str) -> int:
     rows = (
         db.client()
@@ -1383,8 +1523,9 @@ def _block_edit(
     session_author: Any,
     block_note: str = "",
     label: str = "",
+    block: dict[str, Any] | None = None,
 ) -> None:
-    """Take a set back, write on the exercise, or take the whole exercise out.
+    """Change the exercise or its όργανο, take a set back, write on it, or take it out.
 
     Behind a closed expander and not beside «Καταχώρηση σετ», which is the
     button the same thumb is aiming at forty times an hour. Nothing here asks
@@ -1396,13 +1537,16 @@ def _block_edit(
     # another.
     open_key = f"log_fix_open_{block_id}"
     if st.button(
-        "Κλείσιμο" if st.session_state.get(open_key) else "Σχόλιο / αφαίρεση άσκησης",
+        "Κλείσιμο" if st.session_state.get(open_key) else "Αλλαγή / σχόλιο / αφαίρεση",
         key=f"log_fix_{block_id}",
     ):
         st.session_state[open_key] = not st.session_state.get(open_key)
         st.rerun()
 
     if st.session_state.get(open_key):
+        if block is not None:
+            _block_change(gym_id, session_id, block, exercise, rows, kind)
+            st.divider()
         _block_note_form(gym_id, session_id, block_id, block_note)
         if rows:
             st.divider()
@@ -1706,7 +1850,7 @@ def _block_card(
 
         _block_edit(
             gym_id, session_id, athlete_id, block_id, exercise, rows, kind, names,
-            session_author, str(block.get("note") or ""), label,
+            session_author, str(block.get("note") or ""), label, block,
         )
 
         # The first set starts on the prescription; every one after it on the
@@ -2620,6 +2764,7 @@ def _edit_session(
             # exactly which sets were already deleted before this.
             _clear_workout_caches(gym_id, session_id)
             st.session_state.pop("session_id", None)
+            open_workouts.close(session_id)
             ui.clear_undo(_NOTICE)
             # Same stop-state as finishing, for the same reason: render() opens a
             # fresh workout whenever session_id is empty, so without this the
@@ -3208,6 +3353,8 @@ def _workout(gym_id: str, athlete: dict[str, Any], session: dict[str, Any]) -> N
             return
         st.session_state.pop("session_id", None)
         st.session_state[_FINISHED] = {"session_id": session_id, "athlete_id": athlete_id}
+        # Finished is off the tabs; the athletes still training stay where they are.
+        open_workouts.close(session_id)
         # A finished workout must not be what a reconnect reopens — or worse,
         # a fresh empty one started in its place.
         nav.remember(None)
@@ -3226,6 +3373,102 @@ def _workout(gym_id: str, athlete: dict[str, Any], session: dict[str, Any]) -> N
 
 # ---------------------------------------------------------------------------
 
+# ---------------------------------------------------------------------------
+# Two or three athletes at once
+# ---------------------------------------------------------------------------
+
+
+def _switch_tab(key: str) -> None:
+    chosen = st.session_state.get(key)
+    entry = next((e for e in open_workouts.listed() if e["session_id"] == chosen), None)
+    if entry:
+        nav.open_workout(entry["session_id"], entry["athlete"])
+
+
+def _close_tab(session_id: str) -> None:
+    """Off the tabs, not finished: it stays active and «Συνέχεια» on the sheet reopens it."""
+    after = open_workouts.close(session_id)
+    if after:
+        nav.open_workout(after["session_id"], after["athlete"])
+
+
+def _add_athlete_tab(gym_id: str, key: str) -> None:
+    from views import athletes as athletes_view
+
+    chosen = st.session_state.get(key)
+    athlete = next((a for a in athletes_view._athletes(gym_id) if str(a["id"]) == chosen), None)
+    if athlete:
+        # No session id: render() starts this athlete's own workout, on their own sheet.
+        nav.open_workout(None, athlete)
+    st.session_state.pop(key, None)
+
+
+def _workout_tabs(gym_id: str, current: str | None) -> None:
+    """One tab per athlete in a personal session for two or three, and «+ Αθλητής».
+
+    Each tab is that athlete's own workout; switching is one tap and never
+    moves a set from one sheet to another.
+    """
+    entries = open_workouts.listed()
+    if len(entries) >= 2:
+        names = {e["session_id"]: str(e["athlete"].get("full_name") or fmt.EMPTY) for e in entries}
+        key = f"log_tabs_{current or 'none'}"
+        st.session_state[key] = current
+        st.segmented_control(
+            "Ανοιχτές προπονήσεις",
+            options=[e["session_id"] for e in entries],
+            format_func=lambda sid: names.get(sid, fmt.EMPTY),
+            key=key,
+            on_change=_switch_tab,
+            args=(key,),
+            label_visibility="collapsed",
+        )
+    if current is None:
+        return
+    add_col, close_col = st.columns(2)
+    with add_col:
+        with st.popover("+ Αθλητής", key="log_tab_add_pop", use_container_width=True):
+            st.caption("Περσοναλ για 2–3: κάθε αθλητής γράφεται στη δική του καρτέλα.")
+            from views import athletes as athletes_view
+
+            try:
+                roster = athletes_view._athletes(gym_id)
+            except Exception as exc:
+                st.error("Οι αθλητές δεν φορτώθηκαν.")
+                st.caption(str(exc))
+                roster = []
+            taken = {str(e["athlete"].get("id")) for e in entries}
+            options = [str(a["id"]) for a in roster if str(a["id"]) not in taken]
+            by_id = {str(a["id"]): str(a.get("full_name") or fmt.EMPTY) for a in roster}
+            pick_key = "log_tab_add_pick"
+            st.selectbox(
+                "Αθλητής",
+                options=options,
+                index=None,
+                format_func=lambda aid: by_id.get(aid, fmt.EMPTY),
+                placeholder="Διάλεξε αθλητή",
+                key=pick_key,
+            )
+            st.button(
+                "Άνοιγμα προπόνησης",
+                key="log_tab_add_go",
+                type="primary",
+                disabled=not st.session_state.get(pick_key),
+                on_click=_add_athlete_tab,
+                args=(gym_id, pick_key),
+            )
+    if len(entries) >= 2:
+        with close_col:
+            st.button(
+                "Κλείσιμο καρτέλας",
+                key=f"log_tab_close_{current}",
+                help="Η προπόνηση μένει ανοιχτή· τη βρίσκεις στον αθλητή.",
+                on_click=_close_tab,
+                args=(current,),
+                use_container_width=True,
+            )
+
+
 def render() -> None:
     gym_id = db.gym_id()
     if not gym_id:
@@ -3234,6 +3477,7 @@ def render() -> None:
         return
 
     nav.recall(gym_id)
+    open_workouts.recall(gym_id)
     athlete = st.session_state.get("athlete")
     if not isinstance(athlete, dict) or not athlete.get("id"):
         # Navigation state is written by four different screens, so a malformed
@@ -3250,6 +3494,9 @@ def render() -> None:
     ui.flush_undo(_NOTICE, lambda payload: _undo_restore(gym_id, payload), scope=athlete_id)
 
     finished = st.session_state.get(_FINISHED)
+    if isinstance(finished, dict):
+        # The page after «Τέλος» still shows who else is mid-workout.
+        _workout_tabs(gym_id, None)
     stored = str(st.session_state.get("session_id") or "")
     if isinstance(finished, dict) and stored and stored != str(finished.get("session_id") or ""):
         # The screen was handed a workout — reopened from Αθλητές, started from
@@ -3272,4 +3519,6 @@ def render() -> None:
         return
 
     nav.remember(athlete_id, str(session["id"]))
+    open_workouts.register(athlete, str(session["id"]))
+    _workout_tabs(gym_id, str(session["id"]))
     _workout(gym_id, athlete, session)
