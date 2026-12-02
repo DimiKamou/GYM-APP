@@ -2164,7 +2164,9 @@ def test_the_log_opens_with_the_last_three_workouts() -> None:
     lines = _lines(at)
     check("the section names how many, always on screen",
           "**Οι 3 τελευταίες προπονήσεις**" in lines, str(lines[:6]))
-    check("each workout is a small box that pops up", len(at.get("popover")) == 3,
+    check("each workout is a small box that pops up",
+          # Three workouts, and «+ Αθλητής» above the log.
+          len(at.get("popover")) == 4,
           str(len(at.get("popover"))))
 
     headings = [line for line in lines if line.startswith("**") and " · " in line]
@@ -3193,6 +3195,41 @@ def test_a_changed_exercise_keeps_its_sets_but_not_their_unit() -> None:
     check("one measured the same way is taken", state.rows("blocks", id=bid)[0]["exercise_id"] == "e-db")
     check("and every set stays, with its author", [(r["id"], r.get("created_by")) for r in after]
           == [(r["id"], r.get("created_by")) for r in before], f"{before} {after}")
+
+
+def test_two_athletes_train_at_once_each_on_their_own_sheet() -> None:
+    """A personal session for two: two workouts as tabs, never one shared session."""
+    import streamlit as st
+
+    state.reset()
+    state.STORE["athletes"].append(
+        {"id": "a2", "gym_id": state.GYM, "full_name": "Μαρία Παππά", "plan_phase": None,
+         "plan_focus": None, "coach_membership_id": state.OWNER, "deleted_at": None})
+    st.cache_data.clear()
+    at = open_log()
+    check("one athlete: no tab strip", not [w for w in at.button_group if (w.key or "").startswith("log_tabs_")])
+
+    at.selectbox(key="log_tab_add_pick").set_value("a2").run()
+    press(at, "log_tab_add_go")
+    theirs = [r for r in state.STORE["sessions"] if r["athlete_id"] == "a2"]
+    check("the second athlete got a workout of their own", len(theirs) == 1, str(theirs))
+    second = str(theirs[0]["id"]) if theirs else ""
+    check("and it is the one on screen", at.session_state["session_id"] == second
+          and "Μαρία Παππά" in texts(at), texts(at)[:200])
+    tabs = at.button_group(key=f"log_tabs_{second}")
+    check("both are tabs", list(tabs.options) == [state.SESSION, second] or len(tabs.options) == 2, str(tabs.options))
+
+    tabs.set_value(state.SESSION).run()
+    check("one tap back to the first athlete's workout",
+          at.session_state["session_id"] == state.SESSION and "Δημήτρης Καμουτσής" in texts(at), texts(at)[:200])
+    check("the first workout still belongs to the first athlete",
+          state.rows("sessions", id=state.SESSION)[0]["athlete_id"] == state.ATHLETE)
+
+    press(at, f"log_tab_close_{state.SESSION}")
+    check("closing a tab moves to the other athlete", at.session_state["session_id"] == second, str(at.session_state["session_id"]))
+    check("and leaves the closed workout open, not finished",
+          state.rows("sessions", id=state.SESSION)[0]["status"] == "active")
+    check("one tab left: no strip", not [w for w in at.button_group if (w.key or "").startswith("log_tabs_")])
 
 
 def main() -> int:

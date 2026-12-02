@@ -44,6 +44,7 @@ import streamlit as st
 
 from lib import blocks as block_columns
 from lib import db, exercises, fmt, gym, history, nav, programs, recap, ui
+from lib import open_workouts
 
 # How far back the "last time" lookup reads. It is a window, not the whole
 # history, because the session ids go into a PostgREST `in.(…)` filter and a URL
@@ -2763,6 +2764,7 @@ def _edit_session(
             # exactly which sets were already deleted before this.
             _clear_workout_caches(gym_id, session_id)
             st.session_state.pop("session_id", None)
+            open_workouts.close(session_id)
             ui.clear_undo(_NOTICE)
             # Same stop-state as finishing, for the same reason: render() opens a
             # fresh workout whenever session_id is empty, so without this the
@@ -3351,6 +3353,8 @@ def _workout(gym_id: str, athlete: dict[str, Any], session: dict[str, Any]) -> N
             return
         st.session_state.pop("session_id", None)
         st.session_state[_FINISHED] = {"session_id": session_id, "athlete_id": athlete_id}
+        # Finished is off the tabs; the athletes still training stay where they are.
+        open_workouts.close(session_id)
         # A finished workout must not be what a reconnect reopens — or worse,
         # a fresh empty one started in its place.
         nav.remember(None)
@@ -3369,6 +3373,102 @@ def _workout(gym_id: str, athlete: dict[str, Any], session: dict[str, Any]) -> N
 
 # ---------------------------------------------------------------------------
 
+# ---------------------------------------------------------------------------
+# Two or three athletes at once
+# ---------------------------------------------------------------------------
+
+
+def _switch_tab(key: str) -> None:
+    chosen = st.session_state.get(key)
+    entry = next((e for e in open_workouts.listed() if e["session_id"] == chosen), None)
+    if entry:
+        nav.open_workout(entry["session_id"], entry["athlete"])
+
+
+def _close_tab(session_id: str) -> None:
+    """Off the tabs, not finished: it stays active and «Συνέχεια» on the sheet reopens it."""
+    after = open_workouts.close(session_id)
+    if after:
+        nav.open_workout(after["session_id"], after["athlete"])
+
+
+def _add_athlete_tab(gym_id: str, key: str) -> None:
+    from views import athletes as athletes_view
+
+    chosen = st.session_state.get(key)
+    athlete = next((a for a in athletes_view._athletes(gym_id) if str(a["id"]) == chosen), None)
+    if athlete:
+        # No session id: render() starts this athlete's own workout, on their own sheet.
+        nav.open_workout(None, athlete)
+    st.session_state.pop(key, None)
+
+
+def _workout_tabs(gym_id: str, current: str | None) -> None:
+    """One tab per athlete in a personal session for two or three, and «+ Αθλητής».
+
+    Each tab is that athlete's own workout; switching is one tap and never
+    moves a set from one sheet to another.
+    """
+    entries = open_workouts.listed()
+    if len(entries) >= 2:
+        names = {e["session_id"]: str(e["athlete"].get("full_name") or fmt.EMPTY) for e in entries}
+        key = f"log_tabs_{current or 'none'}"
+        st.session_state[key] = current
+        st.segmented_control(
+            "Ανοιχτές προπονήσεις",
+            options=[e["session_id"] for e in entries],
+            format_func=lambda sid: names.get(sid, fmt.EMPTY),
+            key=key,
+            on_change=_switch_tab,
+            args=(key,),
+            label_visibility="collapsed",
+        )
+    if current is None:
+        return
+    add_col, close_col = st.columns(2)
+    with add_col:
+        with st.popover("+ Αθλητής", key="log_tab_add_pop", use_container_width=True):
+            st.caption("Περσοναλ για 2–3: κάθε αθλητής γράφεται στη δική του καρτέλα.")
+            from views import athletes as athletes_view
+
+            try:
+                roster = athletes_view._athletes(gym_id)
+            except Exception as exc:
+                st.error("Οι αθλητές δεν φορτώθηκαν.")
+                st.caption(str(exc))
+                roster = []
+            taken = {str(e["athlete"].get("id")) for e in entries}
+            options = [str(a["id"]) for a in roster if str(a["id"]) not in taken]
+            by_id = {str(a["id"]): str(a.get("full_name") or fmt.EMPTY) for a in roster}
+            pick_key = "log_tab_add_pick"
+            st.selectbox(
+                "Αθλητής",
+                options=options,
+                index=None,
+                format_func=lambda aid: by_id.get(aid, fmt.EMPTY),
+                placeholder="Διάλεξε αθλητή",
+                key=pick_key,
+            )
+            st.button(
+                "Άνοιγμα προπόνησης",
+                key="log_tab_add_go",
+                type="primary",
+                disabled=not st.session_state.get(pick_key),
+                on_click=_add_athlete_tab,
+                args=(gym_id, pick_key),
+            )
+    if len(entries) >= 2:
+        with close_col:
+            st.button(
+                "Κλείσιμο καρτέλας",
+                key=f"log_tab_close_{current}",
+                help="Η προπόνηση μένει ανοιχτή· τη βρίσκεις στον αθλητή.",
+                on_click=_close_tab,
+                args=(current,),
+                use_container_width=True,
+            )
+
+
 def render() -> None:
     gym_id = db.gym_id()
     if not gym_id:
@@ -3377,6 +3477,7 @@ def render() -> None:
         return
 
     nav.recall(gym_id)
+    open_workouts.recall(gym_id)
     athlete = st.session_state.get("athlete")
     if not isinstance(athlete, dict) or not athlete.get("id"):
         # Navigation state is written by four different screens, so a malformed
@@ -3393,6 +3494,9 @@ def render() -> None:
     ui.flush_undo(_NOTICE, lambda payload: _undo_restore(gym_id, payload), scope=athlete_id)
 
     finished = st.session_state.get(_FINISHED)
+    if isinstance(finished, dict):
+        # The page after «Τέλος» still shows who else is mid-workout.
+        _workout_tabs(gym_id, None)
     stored = str(st.session_state.get("session_id") or "")
     if isinstance(finished, dict) and stored and stored != str(finished.get("session_id") or ""):
         # The screen was handed a workout — reopened from Αθλητές, started from
@@ -3415,4 +3519,6 @@ def render() -> None:
         return
 
     nav.remember(athlete_id, str(session["id"]))
+    open_workouts.register(athlete, str(session["id"]))
+    _workout_tabs(gym_id, str(session["id"]))
     _workout(gym_id, athlete, session)
