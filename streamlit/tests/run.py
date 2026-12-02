@@ -3232,6 +3232,30 @@ def test_two_athletes_train_at_once_each_on_their_own_sheet() -> None:
     check("one tab left: no strip", not [w for w in at.button_group if (w.key or "").startswith("log_tabs_")])
 
 
+def test_last_time_says_how_many_workouts_at_the_same_kilos() -> None:
+    """«(3 προπονήσεις στα 80 kg)»: a stall, beside the number the coach is about to load."""
+    import streamlit as st
+
+    state.reset()
+    _past_workout("p1", "2026-08-10", [("e-bar", "barbell", [("75.00", 8, True)])])
+    _past_workout("p2", "2026-08-14", [("e-bar", "barbell", [("80.00", 6, True)])])
+    # Lighter work first and fewer reps: the heaviest kilos are still 80.
+    _past_workout("p3", "2026-08-18", [("e-bar", "barbell", [("60.00", 10, True), ("80.00", 8, True)])])
+    _past_workout("p4", "2026-08-22", [("e-bar", "barbell", [])])
+    _past_workout("p5", "2026-08-26", [("e-bar", "barbell", [("80.00", 7, True)])])
+    st.cache_data.clear()
+    body = texts(open_log())
+    check("three in a row at 80; the empty one neither counts nor breaks it",
+          "Τελευταία φορά: **80×7** · " in body and "\\(3 προπονήσεις στα 80 kg\\)" in body, body[:800])
+
+    state.reset()
+    _past_workout("p1", "2026-08-22", [("e-bar", "barbell", [("75.00", 8, True)])])
+    _past_workout("p2", "2026-08-26", [("e-bar", "barbell", [("80.00", 7, True)])])
+    st.cache_data.clear()
+    body = texts(open_log())
+    check("one workout at these kilos says nothing", "προπονήσεις στα" not in body, body[:800])
+
+
 def main() -> int:
     tests = [value for name, value in sorted(globals().items()) if name.startswith("test_")]
     for test in tests:
