@@ -460,6 +460,8 @@ export const en: Translation = {
     finish: 'Finish workout',
     live: 'Live',
     lastTime: 'Last time',
+    sameLoad_one: '({{count}} workout at {{kg}})',
+    sameLoad_other: '({{count}} workouts at {{kg}})',
     topSet: 'Top set',
     personalRecord: 'PR',
     currentSession: 'Current session',

@@ -442,7 +442,48 @@ describe('lastPerformance', () => {
       meters: null,
       date: '2026-08-12',
       authorName: 'Μαρία',
+      sameLoad: { kg: 80, workouts: 1 },
     })
+  })
+
+  it('counts the workouts in a row that peaked at the same kilos', () => {
+    const d = build(
+      [
+        session('s1', '2026-08-01', '2026-08-01T08:00:00Z'),
+        session('s2', '2026-08-05', '2026-08-05T08:00:00Z'),
+        session('s3', '2026-08-08', '2026-08-08T08:00:00Z'),
+        session('gap', '2026-08-10', '2026-08-10T08:00:00Z'),
+        session('s4', '2026-08-12', '2026-08-12T08:00:00Z'),
+        session('cur', '2026-08-19', '2026-08-19T08:00:00Z'),
+      ],
+      [
+        block('b1', 's1', 'ex-bench'),
+        block('b2', 's2', 'ex-bench'),
+        block('b3', 's3', 'ex-bench'),
+        block('bg', 'gap', 'ex-bench'),
+        block('b4', 's4', 'ex-bench'),
+      ],
+      [
+        wset('t1', 'b1', 'weight_reps', { loadKg: 75, reps: 8 }),
+        wset('t2', 'b2', 'weight_reps', { loadKg: 80, reps: 6 }),
+        // Lighter warm-ups and fewer reps do not break it: the heaviest kilos are the same.
+        wset('t3', 'b3', 'weight_reps', { loadKg: 60, reps: 10 }),
+        wset('t4', 'b3', 'weight_reps', { loadKg: 80, reps: 8 }),
+        wset('t5', 'b4', 'weight_reps', { loadKg: 80, reps: 7 }),
+      ],
+    )
+    // s4, s3, s2 at 80; the empty block on 'gap' neither counts nor breaks it; s1 at 75 ends it.
+    expect(lastPerformance(d, ATHLETE, 'ex-bench', 'cur')?.sameLoad).toEqual({ kg: 80, workouts: 3 })
+    expect(lastPerformance(d, ATHLETE, 'ex-bench', 's2')?.sameLoad).toEqual({ kg: 75, workouts: 1 })
+  })
+
+  it('has no same-kilos count for work without kilos', () => {
+    const d = build(
+      [session('s1', '2026-08-12', '2026-08-12T08:00:00Z'), session('cur', '2026-08-19', '2026-08-19T08:00:00Z')],
+      [block('b1', 's1', 'ex-run')],
+      [wset('t1', 'b1', 'distance', { meters: 5000 })],
+    )
+    expect(lastPerformance(d, ATHLETE, 'ex-run', 'cur')?.sameLoad).toBeUndefined()
   })
 
   it('credits the session to creditedTo when it was reassigned', () => {

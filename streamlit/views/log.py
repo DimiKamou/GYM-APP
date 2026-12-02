@@ -407,6 +407,7 @@ def _last_performance(
             return None
         session = history[rank]
         return {
+            "rank": rank,
             "set": top,
             # Every set of that day, for «Τελευταία φορά: 60×12, 65×10, 70×8».
             "sets": rows,
@@ -443,7 +444,47 @@ def _last_performance(
                 if found is not None:
                     result[key] = found
                     break
+
+    # «(3 προπονήσεις στα 80 kg)»: how many workouts in a row, ending with the
+    # answered one, peaked at the same kilos. sameLoad in lastPerformance()
+    # (src/domain/analytics.ts) counts the same way. One more read, for the
+    # older blocks of the exercises that carried kilos at all.
+    loaded = {
+        key: peak
+        for key, found in result.items()
+        if (peak := _heaviest_kg(found["sets"], found["kind"])) is not None
+    }
+    earlier = {
+        key: [rank for rank in ranks_of[key] if rank > result[key]["rank"]] for key in loaded
+    }
+    wanted = [bid for key, ranks in earlier.items() for rank in ranks for bid in candidates[key][rank]]
+    by_block = sets_of(wanted) if wanted else {}
+    for key, peak in loaded.items():
+        workouts = 1
+        for rank in earlier[key]:
+            rows = [row for bid in candidates[key][rank] for row in by_block.get(bid, [])]
+            # A workout that opened the exercise and logged nothing neither
+            # extends the run nor breaks it.
+            if not rows:
+                continue
+            kind = fmt.dominant_kind(rows)
+            if kind != result[key]["kind"] or _heaviest_kg(rows, kind) != peak:
+                break
+            workouts += 1
+        result[key]["same_load"] = {"kg": peak, "workouts": workouts}
     return result
+
+
+def _heaviest_kg(rows: list[dict[str, Any]], kind: str) -> float | None:
+    """The heaviest kilos of one kind in a workout: what "same kilos" compares."""
+    best: float | None = None
+    for row in rows:
+        if str(row.get("kind") or "") != kind:
+            continue
+        load = fmt.decimal(row.get("load_kg"))
+        if load is not None and load > 0 and (best is None or load > best):
+            best = load
+    return best
 
 
 @st.cache_data(ttl=600, show_spinner=False)
@@ -1259,7 +1300,13 @@ def _last_time_line(
     performed = recap.sets_summary(entry.get("sets") or []) or fmt.format_set(entry["set"], entry["kind"])
     when = fmt.format_day(entry["day"], today) if entry.get("day") else fmt.EMPTY
     who = fmt.author_of(names, entry.get("author"))
-    return f"Τελευταία φορά: **{fmt.md(performed)}** · {fmt.md(when)} · {fmt.md(who)}"
+    line = f"Τελευταία φορά: **{fmt.md(performed)}** · {fmt.md(when)} · {fmt.md(who)}"
+    same = entry.get("same_load") or {}
+    workouts = int(same.get("workouts") or 0)
+    if workouts >= 2:
+        # A stall the coach should see before loading the same bar again.
+        line += " " + fmt.md(f"({workouts} προπονήσεις στα {fmt.format_weight(same['kg'])} kg)")
+    return line
 
 
 def _is_double_tap(signature: tuple[Any, ...]) -> bool:

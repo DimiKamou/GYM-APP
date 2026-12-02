@@ -501,6 +501,9 @@ export const el = {
     finish: 'Ολοκλήρωση',
     live: 'Σε εξέλιξη',
     lastTime: 'Τελευταία φορά',
+    /** Beside «Τελευταία φορά»: a stall the coach should see before loading the same bar again. */
+    sameLoad_one: '({{count}} προπόνηση στα {{kg}})',
+    sameLoad_other: '({{count}} προπονήσεις στα {{kg}})',
     topSet: 'Κορυφαίο σετ',
     personalRecord: 'PR',
     currentSession: 'Τρέχουσα προπόνηση',
