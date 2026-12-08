@@ -86,6 +86,24 @@ div.stButton > button,
    for a control every screen change goes through. */
 [data-testid="stPills"] button,
 [data-testid="stButtonGroup"] button { min-height: 44px; }
+
+/* Bigger type. Streamlit sizes its text in rem, so the root size scales all of
+   it; the gym asked because a tablet on the rack, read from a step away, was
+   too small at Streamlit's 16px. A tablet also gets a wider column. */
+html { font-size: 17px; }
+@media (min-width: 700px) {
+  html { font-size: 20px; }
+  [data-testid="stMainBlockContainer"], .block-container { max-width: 960px; }
+}
+
+/* The exercise being logged (views/log.py, key log_active_card): one card on
+   the screen is open, and it is found at a glance between sets. */
+.st-key-log_active_card {
+  border: 3px solid #D9692B !important;
+  background: #FFF6EE;
+  box-shadow: 0 2px 10px rgba(217, 105, 43, 0.18);
+}
+.st-key-log_active_card h3 { color: #B4501A; margin: 0; }
 </style>
 """
 

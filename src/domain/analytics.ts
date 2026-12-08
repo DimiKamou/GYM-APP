@@ -715,6 +715,18 @@ function dominantKind(sets: readonly WorkoutSet[]): SetKind {
  * whose exercise the catalogue cannot resolve matches on its own override alone, so an
  * orphaned row degrades to "same exercise" rather than vanishing.
  */
+function heaviestKg(sets: readonly WorkoutSet[]): number | null {
+  let best: number | null = null
+  for (const set of sets) if (set.loadKg !== null && set.loadKg > 0 && (best === null || set.loadKg > best)) best = set.loadKg
+  return best
+}
+
+function setsOfMatchingBlocks(index: Index, sessionId: Uuid, keep: (block: Block) => boolean): WorkoutSet[] {
+  return blocksOfSession(index, sessionId)
+    .filter(keep)
+    .flatMap((block) => setsOfBlock(index, block.id))
+}
+
 export function lastPerformance(
   data: AnalyticsData,
   athleteId: Uuid,
@@ -736,17 +748,35 @@ export function lastPerformance(
     ? ordered.filter((s) => s.id !== current.id && compareSessions(s, current) < 0)
     : ordered.filter((s) => s.id !== currentSessionId)
 
+  const setsIn = (session: Session) =>
+    setsOfMatchingBlocks(index, session.id, (block) => block.exerciseId === exerciseId && sameImplement(block))
+
   for (let i = candidates.length - 1; i >= 0; i--) {
     const session = candidates[i]
-    const sets = blocksOfSession(index, session.id)
-      .filter((block) => block.exerciseId === exerciseId && sameImplement(block))
-      .flatMap((block) => setsOfBlock(index, block.id))
+    const sets = setsIn(session)
     if (sets.length === 0) continue
 
     const kind = dominantKind(sets)
     const ofKind = sets.filter((set) => set.kind === kind)
     let top = ofKind[0]
     for (const set of ofKind) if (isBetter(set, top, kind)) top = set
+
+    // A stall is read off the heaviest kilos of each workout, not its best estimate: "three
+    // workouts at 80" is what the coach means, whatever the reps did.
+    const peak = heaviestKg(ofKind)
+    let workouts = 0
+    if (peak !== null) {
+      workouts = 1
+      for (let j = i - 1; j >= 0; j--) {
+        const earlier = setsIn(candidates[j])
+        // A workout that opened this exercise and logged nothing neither extends nor breaks it.
+        if (earlier.length === 0) continue
+        const earlierKind = dominantKind(earlier)
+        if (earlierKind !== kind) break
+        if (heaviestKg(earlier.filter((set) => set.kind === kind)) !== peak) break
+        workouts++
+      }
+    }
 
     return {
       kind,
@@ -756,6 +786,7 @@ export function lastPerformance(
       meters: top.meters,
       date: session.localDate,
       authorName: index.nameByMembership.get(sessionAuthorId(session)) ?? null,
+      ...(peak === null ? {} : { sameLoad: { kg: peak, workouts } }),
     }
   }
 
