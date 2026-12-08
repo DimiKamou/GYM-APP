@@ -3521,8 +3521,14 @@ def _add_athlete_tab(gym_id: str, key: str) -> None:
     chosen = st.session_state.get(key)
     athlete = next((a for a in athletes_view._athletes(gym_id) if str(a["id"]) == chosen), None)
     if athlete:
-        # No session id: render() starts this athlete's own workout, on their own sheet.
-        nav.open_workout(None, athlete)
+        # Their workout already open today is the one to continue; otherwise no
+        # session id, and render() starts this athlete's own, on their own sheet.
+        try:
+            today_row = athletes_view._todays_session(gym_id, str(athlete["id"]))
+        except Exception:
+            today_row = None
+        active = today_row and (today_row.get("status") or "") == "active"
+        nav.open_workout(str(today_row["id"]) if active else None, athlete)
     st.session_state.pop(key, None)
 
 

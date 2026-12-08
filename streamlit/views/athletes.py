@@ -123,19 +123,91 @@ def _open_athlete(athlete: dict[str, Any]) -> None:
     st.rerun()
 
 
-def _start_session(athlete: dict[str, Any]) -> None:
+_SAME_DAY = "athletes_same_day"
+
+
+def _todays_session(gym_id: str, athlete_id: str) -> dict[str, Any] | None:
+    """This athlete's newest workout of today, open or finished. Not cached: it
+    decides whether a second one is about to be started."""
+    rows = (
+        db.client()
+        .table("sessions")
+        .select("id, title, notes, status, local_date, started_at, logged_by, credited_to")
+        .eq("gym_id", gym_id)
+        .eq("athlete_id", athlete_id)
+        .eq("local_date", gym.today(gym_id).isoformat())
+        .is_("deleted_at", "null")
+        .order("started_at", desc=True)
+        .order("id", desc=True)
+        .limit(1)
+        .execute()
+        .data
+        or []
+    )
+    return rows[0] if rows else None
+
+
+def _start_session(athlete: dict[str, Any], *, force: bool = False) -> None:
     """Hand the log page an athlete and no open session, then go there.
 
     session_id is cleared rather than left alone: whatever workout was open
     belonged to whoever was on the screen before, and inheriting it would append
     this athlete's sets to another athlete's session.
+
+    A workout already on today's sheet asks first (_same_day_prompt): two
+    workouts of one day split the day's sets in two, and the second reads the
+    first as «Τελευταία φορά».
     """
+    gym_id = db.gym_id() or ""
+    if not force and gym_id:
+        try:
+            existing = _todays_session(gym_id, str(athlete["id"]))
+        except Exception:
+            existing = None
+        if existing:
+            st.session_state[_SAME_DAY] = {"athlete": athlete, "session": existing}
+            st.rerun()
+    st.session_state.pop(_SAME_DAY, None)
     nav.open_workout(None, athlete)
     page = (st.session_state.get("pages") or {}).get("log")
     if page is None:
         ui.notice(_NOTICE, "error", "Η σελίδα καταγραφής δεν είναι διαθέσιμη.")
         st.rerun()
     st.switch_page(page)
+
+
+def _same_day_prompt(gym_id: str) -> None:
+    """«Υπάρχει ήδη προπόνηση σήμερα»: continue that one, or really start another."""
+    pending = st.session_state.get(_SAME_DAY)
+    if not isinstance(pending, dict) or not pending.get("athlete") or not pending.get("session"):
+        return
+    _same_day_dialog(gym_id, pending["athlete"], pending["session"])
+
+
+# A dialog, not a box at the top: «Νέα προπόνηση» is pressed far down the list,
+# and an answer drawn above the fold was an answer nobody saw.
+def _forget_same_day() -> None:
+    # Closing with × is «Άκυρο»: the question must not come back on the next tap.
+    st.session_state.pop(_SAME_DAY, None)
+
+
+@st.dialog("Υπάρχει ήδη προπόνηση σήμερα", on_dismiss=_forget_same_day)
+def _same_day_dialog(gym_id: str, athlete: dict[str, Any], session: dict[str, Any]) -> None:
+    finished = (session.get("status") or "") != "active"
+    st.markdown(
+        f"Ο/Η **{fmt.md(athlete.get('full_name') or fmt.EMPTY)}** έχει ήδη προπόνηση σήμερα"
+        + (" (ολοκληρωμένη)." if finished else ".")
+        + " Συνέχεια σε αυτή ή νέα;"
+    )
+    if st.button("Συνέχεια αυτής", key="athletes_same_day_continue", type="primary", use_container_width=True):
+        st.session_state.pop(_SAME_DAY, None)
+        st.session_state["athlete"] = athlete
+        _reopen_session(gym_id, session)
+    if st.button("Νέα προπόνηση", key="athletes_same_day_new", use_container_width=True):
+        _start_session(athlete, force=True)
+    if st.button("Άκυρο", key="athletes_same_day_cancel", use_container_width=True):
+        st.session_state.pop(_SAME_DAY, None)
+        st.rerun()
 
 
 def _reopen_session(gym_id: str, session: dict[str, Any]) -> None:
@@ -921,6 +993,7 @@ def render() -> None:
         return
 
     ui.flush_notice(_NOTICE)
+    _same_day_prompt(gym_id)
 
     nav.recall(gym_id)
     selected = st.session_state.get("athlete")

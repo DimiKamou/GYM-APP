@@ -3364,6 +3364,39 @@ def test_a_new_exercise_stays_open_and_the_rest_fold() -> None:
     check("opening another folds the one before", f"log_done_{nid}" not in keys, str(keys)[:400])
 
 
+def test_a_second_workout_the_same_day_asks_first() -> None:
+    """Two workouts of one day split its sets and the second reads the first as «Τελευταία φορά»."""
+    import datetime
+
+    import streamlit as st
+
+    state.reset()
+    from lib import gym as gym_lib
+
+    today = gym_lib.today(state.GYM)
+    state.rows("sessions", id=state.SESSION)[0]["local_date"] = today.isoformat()
+    # The fake re-derives local_date from started_at on every update, as the trigger does.
+    state.rows("sessions", id=state.SESSION)[0]["started_at"] = datetime.datetime.now(datetime.timezone.utc).isoformat()
+    state.rows("sessions", id=state.SESSION)[0]["status"] = "finished"
+    st.cache_data.clear()
+    before = len(state.STORE["sessions"])
+
+    at = open_athlete()
+    press(at, "athlete_new_session")
+    check("it asks instead of starting another", len(state.STORE["sessions"]) == before
+          and any(b.key == "athletes_same_day_continue" for b in at.button), texts(at)[:300])
+    press(at, "athletes_same_day_continue")
+    check("«Συνέχεια αυτής» reopens today's workout",
+          at.session_state["session_id"] == state.SESSION
+          and state.rows("sessions", id=state.SESSION)[0]["status"] == "active")
+
+    at = open_athlete()
+    press(at, "athlete_new_session")
+    press(at, "athletes_same_day_new")
+    check("«Νέα προπόνηση» there does start a new one", "session_id" not in at.session_state
+          or at.session_state["session_id"] != state.SESSION)
+
+
 def main() -> int:
     tests = [value for name, value in sorted(globals().items()) if name.startswith("test_")]
     for test in tests:
