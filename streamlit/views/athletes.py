@@ -813,11 +813,35 @@ def _remove_athlete(gym_id: str, athlete: dict[str, Any]) -> None:
             st.rerun()
 
 
+def _resume_offer(gym_id: str) -> None:
+    """Above the list: this coach's workouts left open — a crash, a refresh, a
+    flat tablet — one tap brings all of them back as tabs."""
+    from lib import open_workouts
+
+    mine = open_workouts.unfinished_of_mine(gym_id)
+    showing = {e["session_id"] for e in open_workouts.listed()}
+    if not mine or {e["session_id"] for e in mine} <= showing:
+        return
+    with st.container(border=True):
+        st.markdown("**Ανοιχτές προπονήσεις σου:** " + fmt.md(", ".join(
+            str(e["athlete"].get("full_name") or "") for e in mine)))
+        if st.button(f"Συνέχεια προπόνησης ({len(mine)})", key="athletes_resume", type="primary"):
+            open_workouts.resume(mine)
+            page = (st.session_state.get("pages") or {}).get("log")
+            if page is None:
+                st.rerun()
+            st.switch_page(page)
+
+
 def _athlete_sheet(gym_id: str, selected: dict[str, Any]) -> None:
     athlete_id = str(selected.get("id") or "")
 
     if st.button("← Όλοι οι αθλητές", key="athlete_back"):
         st.session_state.pop("athlete", None)
+        # And out of the address: nav.recall() on the next run reads ?a= back
+        # whenever no athlete is held, so the button put the same sheet back
+        # and looked dead.
+        nav.remember(None)
         st.rerun()
 
     try:
@@ -908,4 +932,5 @@ def render() -> None:
         # A malformed value is dropped rather than carried: navigation state is
         # written by four different screens.
         st.session_state.pop("athlete", None)
+        _resume_offer(gym_id)
         _roster(gym_id)
