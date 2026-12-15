@@ -133,6 +133,7 @@ export function useCreateSession(): UseMutationResult<WriteState, Error, CreateS
     onSuccess(_state, vars) {
       void client.invalidateQueries({ queryKey: keys.athleteSessions(gymId, vars.athleteId) })
       void client.invalidateQueries({ queryKey: keys.briefing(gymId, vars.athleteId) })
+      void client.invalidateQueries({ queryKey: keys.athleteProgress(gymId, vars.athleteId) })
     },
   })
 }
@@ -285,8 +286,11 @@ function invalidateAfterSetWrite(client: QueryClient, gymId: Uuid, vars: SetCont
   void client.invalidateQueries({
     queryKey: keys.lastPerformance(gymId, vars.athleteId, vars.exerciseId),
   })
-  // Deliberately NOT the roster, the note list or the progress data: those change when a
-  // session is created or deleted, not when a rep count is corrected.
+  // The athlete screen's set and volume totals are computed from the progress payload, so a
+  // set written here left them stale — and the persisted cache carried that across a reload.
+  // Invalidating only marks it stale: nothing refetches while the log screen is what is open.
+  void client.invalidateQueries({ queryKey: keys.athleteProgress(gymId, vars.athleteId) })
+  // Deliberately NOT the roster or the note list: a rep count does not change either.
 }
 
 export function useAddSet(): UseMutationResult<WriteState, Error, AddSetVars> {

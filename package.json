@@ -11,7 +11,8 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "e2e": "playwright test",
-    "check": "npm run typecheck && npm run test"
+    "check": "npm run typecheck && npm run test",
+    "preview:file": "vite build -c vite.preview.config.ts && node scripts/inline-preview.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.47.10",

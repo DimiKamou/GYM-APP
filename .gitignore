@@ -37,3 +37,4 @@ venv/
 # Streamlit Community Cloud reads for the theme, and it has to stay tracked.
 .streamlit/secrets.toml
 streamlit/.streamlit/secrets.toml
+TrainHub-preview.html
