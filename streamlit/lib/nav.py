@@ -51,6 +51,9 @@ def leave_workouts() -> None:
     for key in (ATHLETE_KEY, SESSION_KEY):
         st.session_state.pop(key, None)
     _forget_stop_state()
+    from lib import open_workouts
+
+    open_workouts.forget_all()
 
 
 def _forget_stop_state() -> None:

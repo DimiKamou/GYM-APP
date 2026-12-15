@@ -37,7 +37,8 @@ export interface AnalyticsData {
   blocks: readonly Block[]
   sets: readonly WorkoutSet[]
   exercises: readonly Exercise[]
-  memberships?: readonly Membership[]
+  /** Only the name is read, so an athlete's sheet — which holds names and nothing else — fits. */
+  memberships?: readonly Pick<Membership, 'id' | 'displayName'>[]
   /**
    * The muscle axis. Optional, and absent for every caller that only wants volume or a
    * body-part share: `muscleGroupShare` is the only thing that reads it, and requiring it
@@ -714,6 +715,40 @@ function dominantKind(sets: readonly WorkoutSet[]): SetKind {
  * whose exercise the catalogue cannot resolve matches on its own override alone, so an
  * orphaned row degrades to "same exercise" rather than vanishing.
  */
+function heaviestKg(sets: readonly WorkoutSet[]): number | null {
+  let best: number | null = null
+  for (const set of sets) if (set.loadKg !== null && set.loadKg > 0 && (best === null || set.loadKg > best)) best = set.loadKg
+  return best
+}
+
+function setsOfMatchingBlocks(index: Index, sessionId: Uuid, keep: (block: Block) => boolean): WorkoutSet[] {
+  return blocksOfSession(index, sessionId)
+    .filter(keep)
+    .flatMap((block) => setsOfBlock(index, block.id))
+}
+
+/** «Τελευταία φορά» plus this many workouts before it. */
+export const PREVIOUS_SHOWN = 2
+/** From this many workouts in a row at the same kilos the stall is shown in red. */
+export const STALL_WORKOUTS = 3
+
+/** The kind most of these sets carry; what a block is measured in. */
+export function dominantSetKind(sets: readonly WorkoutSet[]): SetKind {
+  return dominantKind(sets)
+}
+
+/** The best set of `kind` among these: the number a coach reads as the day's result. */
+export function topSetOf(sets: readonly WorkoutSet[], kind: SetKind): WorkoutSet {
+  return topOf(sets, kind)
+}
+
+function topOf(sets: readonly WorkoutSet[], kind: SetKind): WorkoutSet {
+  const ofKind = sets.filter((set) => set.kind === kind)
+  let top = ofKind[0]
+  for (const set of ofKind) if (isBetter(set, top, kind)) top = set
+  return top
+}
+
 export function lastPerformance(
   data: AnalyticsData,
   athleteId: Uuid,
@@ -735,19 +770,55 @@ export function lastPerformance(
     ? ordered.filter((s) => s.id !== current.id && compareSessions(s, current) < 0)
     : ordered.filter((s) => s.id !== currentSessionId)
 
+  const setsIn = (session: Session) =>
+    setsOfMatchingBlocks(index, session.id, (block) => block.exerciseId === exerciseId && sameImplement(block))
+
   for (let i = candidates.length - 1; i >= 0; i--) {
     const session = candidates[i]
-    const sets = blocksOfSession(index, session.id)
-      .filter((block) => block.exerciseId === exerciseId && sameImplement(block))
-      .flatMap((block) => setsOfBlock(index, block.id))
+    const sets = setsIn(session)
     if (sets.length === 0) continue
 
     const kind = dominantKind(sets)
     const ofKind = sets.filter((set) => set.kind === kind)
-    let top = ofKind[0]
-    for (const set of ofKind) if (isBetter(set, top, kind)) top = set
+    const top = topOf(sets, kind)
+
+    // A stall is read off the heaviest kilos of each workout, not its best estimate: "three
+    // workouts at 80" is what the coach means, whatever the reps did.
+    const peak = heaviestKg(ofKind)
+    let workouts = 0
+    if (peak !== null) {
+      workouts = 1
+      for (let j = i - 1; j >= 0; j--) {
+        const earlier = setsIn(candidates[j])
+        // A workout that opened this exercise and logged nothing neither extends nor breaks it.
+        if (earlier.length === 0) continue
+        const earlierKind = dominantKind(earlier)
+        if (earlierKind !== kind) break
+        if (heaviestKg(earlier.filter((set) => set.kind === kind)) !== peak) break
+        workouts++
+      }
+    }
+
+    const previous: NonNullable<LastPerformance['previous']> = []
+    for (let j = i - 1; j >= 0 && previous.length < PREVIOUS_SHOWN; j--) {
+      const earlier = setsIn(candidates[j])
+      // Opened and left empty: not a workout of this exercise.
+      if (earlier.length === 0) continue
+      const earlierKind = dominantKind(earlier)
+      const best = topOf(earlier, earlierKind)
+      previous.push({
+        kind: earlierKind,
+        loadKg: best.loadKg,
+        reps: best.reps,
+        seconds: best.seconds,
+        meters: best.meters,
+        date: candidates[j].localDate,
+        authorName: index.nameByMembership.get(sessionAuthorId(candidates[j])) ?? null,
+      })
+    }
 
     return {
+      previous,
       kind,
       loadKg: top.loadKg,
       reps: top.reps,
@@ -755,6 +826,7 @@ export function lastPerformance(
       meters: top.meters,
       date: session.localDate,
       authorName: index.nameByMembership.get(sessionAuthorId(session)) ?? null,
+      ...(peak === null ? {} : { sameLoad: { kg: peak, workouts } }),
     }
   }
 

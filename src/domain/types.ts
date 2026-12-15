@@ -1,5 +1,5 @@
 /**
- * TrainHub domain types.
+ * Domain types.
  *
  * These mirror `supabase/migrations/001_init.sql` exactly. When the schema changes,
  * this file changes in the same commit — it is the contract every other module imports.
@@ -407,6 +407,17 @@ export interface LastPerformance {
   meters: number | null
   date: LocalDate
   authorName: string | null
+  /**
+   * The heaviest kilos of that workout, and how many workouts in a row (ending with it) peaked at
+   * exactly those kilos on this exercise and tool. Absent when no set carried kilos.
+   */
+  sameLoad?: { kg: number; workouts: number }
+  /**
+   * The workouts before this one on the same exercise and tool, newest first, at most
+   * PREVIOUS_SHOWN of them: three in a row tell a stall from a climb. Each is its top set with
+   * its own day and author, never a bare number.
+   */
+  previous?: Array<Omit<LastPerformance, 'sameLoad' | 'previous'>>
 }
 
 /** Everything the Briefing Card needs above the fold. */
@@ -422,4 +433,84 @@ export interface Briefing {
     authorName: string | null
     topLines: string[]
   } | null
+}
+
+// ---------------------------------------------------------------------------
+// Athlete accounts (015). An athlete is not a membership: no table policy admits them, and
+// everything they read comes through `my_athlete()` and `my_athlete_portal()`.
+// ---------------------------------------------------------------------------
+
+/** Who a signed-in athlete is. Enough to pick the panel and title it — `my_athlete()`. */
+export interface AthleteIdentity {
+  gymId: Uuid
+  gymName: string
+  athleteId: Uuid
+  fullName: string
+}
+
+/** One name the athlete's sheet prints: an author or the coach. Nothing else about staff. */
+export interface PortalStaff {
+  id: Uuid
+  displayName: string
+}
+
+/**
+ * Everything an athlete sees, from `my_athlete_portal()`. The free-text columns the staff
+ * write for each other — `notes`, `sessions.notes`, `blocks.note`, `sets.note` — never leave
+ * the server, so here they are always null rather than absent: the shared components that
+ * render these rows read the field either way.
+ */
+export interface AthletePortal {
+  gym: Pick<Gym, 'id' | 'name' | 'timezone' | 'displayUnit'>
+  athlete: Pick<Athlete, 'id' | 'gymId' | 'fullName' | 'coachMembershipId' | 'planPhase' | 'planFocus'>
+  staff: PortalStaff[]
+  sessions: Session[]
+  blocks: Block[]
+  sets: WorkoutSet[]
+  /** Every exercise a block names, deleted or merged or not: old sessions keep their names. */
+  exercises: Exercise[]
+}
+
+/**
+ * The programme an athlete follows, as `my_athlete_program()` (016) returns it: names and
+ * targets only. The owner's remarks (`programs.notes`, `program_items.note`) are not in it.
+ */
+export interface PortalProgramItem {
+  id: Uuid
+  position: number
+  exerciseId: Uuid
+  nameEn: string | null
+  nameEl: string | null
+  equipment: Equipment | null
+  sets: number
+  reps: number | null
+  loadKg: number | null
+  seconds: number | null
+}
+
+export interface PortalProgramDay {
+  id: Uuid
+  position: number
+  name: string | null
+  items: PortalProgramItem[]
+}
+
+export interface PortalProgram {
+  id: Uuid
+  name: string
+  /** Day positions in training order, e.g. [1, 2, 1]. */
+  sequence: number[]
+  /** The step of `sequence` the athlete's last workout trained, or null before the first. */
+  lastStep: number | null
+  days: PortalProgramDay[]
+}
+
+/** What the staff see about one athlete's account — `athlete_access()`. */
+export interface AthleteAccess {
+  linked: boolean
+  linkedAt: Timestamp | null
+  /** The address the athlete signs in with, which may not be `athletes.email`. */
+  email: string | null
+  /** Expiry of the one live, unredeemed link, if there is one. */
+  pendingExpires: Timestamp | null
 }

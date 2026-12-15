@@ -44,6 +44,7 @@ import streamlit as st
 
 from lib import blocks as block_columns
 from lib import db, exercises, fmt, gym, history, nav, programs, recap, ui
+from lib import open_workouts
 
 # How far back the "last time" lookup reads. It is a window, not the whole
 # history, because the session ids go into a PostgREST `in.(…)` filter and a URL
@@ -51,6 +52,11 @@ from lib import db, exercises, fmt, gym, history, nav, programs, recap, ui
 # who trains twice a week, and the alternative — no lookup at all — is the bare
 # number this app exists to prevent.
 _HISTORY_SESSIONS = 60
+# «Τελευταία φορά» plus this many before it: three workouts, enough to tell a
+# stall from a climb, few enough to stay above the set form.
+_PREVIOUS_SHOWN = 2
+# From this many workouts at the same kilos the parenthesis turns red.
+_STALL_WORKOUTS = 3
 
 # How far back «Από τις προηγούμενες προπονήσεις» looks. Short on purpose: it is
 # a shortcut to what this athlete is doing now, not a history — an exercise
@@ -406,6 +412,7 @@ def _last_performance(
             return None
         session = history[rank]
         return {
+            "rank": rank,
             "set": top,
             # Every set of that day, for «Τελευταία φορά: 60×12, 65×10, 70×8».
             "sets": rows,
@@ -442,7 +449,64 @@ def _last_performance(
                 if found is not None:
                     result[key] = found
                     break
+
+    # Everything before the answered workout, for two things: «(3 προπονήσεις
+    # στα 80 kg)» — how many workouts in a row, ending with the answered one,
+    # peaked at the same kilos (sameLoad in lastPerformance(),
+    # src/domain/analytics.ts, counts the same way) — and the two workouts
+    # before it, so the coach reads three in a row and sees a stall or a climb
+    # without leaving the set form. One more read for all of it.
+    earlier = {
+        key: [rank for rank in ranks_of[key] if rank > found["rank"]] for key, found in result.items()
+    }
+    wanted = [bid for key, ranks in earlier.items() for rank in ranks for bid in candidates[key][rank]]
+    by_block = sets_of(wanted) if wanted else {}
+    for key, found in result.items():
+        peak = _heaviest_kg(found["sets"], found["kind"])
+        workouts = 1
+        counting = peak is not None
+        previous: list[dict[str, Any]] = []
+        for rank in earlier[key]:
+            rows = [row for bid in candidates[key][rank] for row in by_block.get(bid, [])]
+            # A workout that opened the exercise and logged nothing neither
+            # extends the run nor breaks it, and is no workout to show.
+            if not rows:
+                continue
+            kind = fmt.dominant_kind(rows)
+            if len(previous) < _PREVIOUS_SHOWN:
+                session = history[rank]
+                top = fmt.top_set(rows, kind)
+                if top is not None:
+                    previous.append({
+                        "set": top,
+                        "sets": rows,
+                        "kind": kind,
+                        "day": fmt.parse_local_date(session.get("local_date")),
+                        "author": session.get("credited_to") or session.get("logged_by"),
+                    })
+            if counting:
+                if kind != found["kind"] or _heaviest_kg(rows, kind) != peak:
+                    counting = False
+                else:
+                    workouts += 1
+            if not counting and len(previous) >= _PREVIOUS_SHOWN:
+                break
+        found["previous"] = previous
+        if peak is not None:
+            found["same_load"] = {"kg": peak, "workouts": workouts}
     return result
+
+
+def _heaviest_kg(rows: list[dict[str, Any]], kind: str) -> float | None:
+    """The heaviest kilos of one kind in a workout: what "same kilos" compares."""
+    best: float | None = None
+    for row in rows:
+        if str(row.get("kind") or "") != kind:
+            continue
+        load = fmt.decimal(row.get("load_kg"))
+        if load is not None and load > 0 and (best is None or load > best):
+            best = load
+    return best
 
 
 @st.cache_data(ttl=600, show_spinner=False)
@@ -883,6 +947,90 @@ def _reschedule(session: dict[str, Any], day: date, tz: Any) -> dict[str, Any]:
     return values
 
 
+def _date_control(gym_id: str, session: dict[str, Any], day: date, today: date) -> None:
+    """«📅 Άλλη μέρα»: the workout — and every exercise added to it — goes on the
+    day picked, for a session logged late. In the open, under the athlete's
+    name, because «Επεξεργασία προπόνησης» at the bottom was never found."""
+    session_id = str(session["id"])
+    with st.popover("📅 Άλλη μέρα", key=f"log_day_pop_{session_id}"):
+        picked = st.date_input(
+            "Ημερομηνία προπόνησης",
+            value=day,
+            # A future day is clamped to now() by the server (see _reschedule).
+            max_value=max(today, day),
+            format="DD/MM/YYYY",
+            key=f"log_day_{session_id}",
+        )
+        if st.button("Μεταφορά", key=f"log_day_go_{session_id}", type="primary",
+                     disabled=not isinstance(picked, date) or picked == day):
+            try:
+                ok = _update_session(gym_id, session_id, _reschedule(session, picked, gym.zone(gym_id)))
+            except Exception as exc:
+                ui.notice(_NOTICE, "error", f"Η ημερομηνία δεν άλλαξε: {exc}")
+                st.rerun()
+            if not ok:
+                ui.notice(_NOTICE, "error", "Η ημερομηνία δεν άλλαξε. Δοκίμασε ξανά.")
+                st.rerun()
+            _clear_workout_caches(gym_id, session_id)
+            ui.notice(_NOTICE, "ok", f"Η προπόνηση μεταφέρθηκε στις {fmt.format_day(picked, today)}.")
+            st.rerun()
+
+
+def _save_as_program(gym_id: str, athlete: dict[str, Any], session: dict[str, Any]) -> None:
+    """«📋 Ως πρόγραμμα»: this workout, as it stands, becomes a day of the athlete's programme.
+
+    For the owner only, like every programme form: RLS refuses a trainer's
+    write regardless (013's RESTRICTIVE policies), so showing them the button
+    would be showing them an error.
+    """
+    if not db.is_owner() or not programs.ready(gym_id):
+        return
+    session_id = str(session["id"])
+    athlete_id = str(athlete["id"])
+    try:
+        blocks = _blocks(gym_id, session_id)
+    except Exception:
+        return
+    if not blocks:
+        return
+    with st.popover("📋 Ως πρόγραμμα", key=f"log_prog_save_pop_{session_id}"):
+        try:
+            own = [p for p in programs.programs(gym_id) if str(p.get("athlete_id") or "") == athlete_id]
+        except Exception:
+            own = []
+        by_id = {str(p["id"]): p for p in own}
+        target = st.selectbox(
+            "Πού;",
+            options=[""] + list(by_id),
+            format_func=lambda pid: "Νέο πρόγραμμα" if not pid else
+            f"Νέα μέρα στο «{by_id[pid].get('name') or ''}» (Ημέρα {len(by_id[pid].get('days') or []) + 1})",
+            key=f"log_prog_save_target_{session_id}",
+        )
+        name = ""
+        if not target:
+            name = st.text_input("Όνομα προγράμματος", max_chars=120, key=f"log_prog_save_name_{session_id}",
+                                 placeholder=f"π.χ. {athlete.get('full_name') or ''} — Όγκος")
+        day_name = st.text_input("Όνομα μέρας (προαιρετικό)", max_chars=60,
+                                 value=str(session.get("title") or "")[:60] if not str(
+                                     session.get("title") or "").startswith("Ημέρα ") else "",
+                                 key=f"log_prog_save_day_{session_id}", placeholder="π.χ. Στήθος — Πλάτη")
+        st.caption("Κάθε άσκηση μπαίνει με τα σετ που έγιναν και το καλύτερο σετ ως στόχο.")
+        if st.button("Αποθήκευση ως πρόγραμμα", key=f"log_prog_save_go_{session_id}", type="primary"):
+            if not target and not (name or "").strip():
+                st.error("Γράψε όνομα προγράμματος.")
+                return
+            try:
+                items = programs.items_from_workout(blocks, _sets(gym_id, session_id))
+                program_id, label = programs.save_workout(
+                    gym_id, athlete_id, items, target or None, name or "", day_name or "")
+            except Exception as exc:
+                ui.notice(_NOTICE, "error", f"Το πρόγραμμα δεν γράφτηκε: {exc}")
+                st.rerun()
+            title = str((programs.program_by_id(gym_id, program_id) or {}).get("name") or name)
+            ui.notice(_NOTICE, "ok", f"Αποθηκεύτηκε: {label} στο «{title}» ({len(items)} {'άσκηση' if len(items) == 1 else 'ασκήσεις'}).")
+            st.rerun()
+
+
 def _finish_session(gym_id: str, session: dict[str, Any]) -> bool:
     """status -> finished. Returns False when the UPDATE reached no row.
 
@@ -1258,7 +1406,21 @@ def _last_time_line(
     performed = recap.sets_summary(entry.get("sets") or []) or fmt.format_set(entry["set"], entry["kind"])
     when = fmt.format_day(entry["day"], today) if entry.get("day") else fmt.EMPTY
     who = fmt.author_of(names, entry.get("author"))
-    return f"Τελευταία φορά: **{fmt.md(performed)}** · {fmt.md(when)} · {fmt.md(who)}"
+    line = f"Τελευταία φορά: **{fmt.md(performed)}** · {fmt.md(when)} · {fmt.md(who)}"
+    same = entry.get("same_load") or {}
+    workouts = int(same.get("workouts") or 0)
+    if workouts >= 2:
+        # A stall the coach should see before loading the same bar again.
+        stall = fmt.md(f"({workouts} προπονήσεις στα {fmt.format_weight(same['kg'])} kg)")
+        # Long enough on the same bar to be a decision, not a coincidence: red,
+        # so it is seen before the bar is loaded again.
+        line += f" :red-background[⚠ {stall}]" if workouts >= _STALL_WORKOUTS else " " + stall
+    for before in entry.get("previous") or []:
+        done = recap.sets_summary(before.get("sets") or []) or fmt.format_set(before["set"], before["kind"])
+        day = fmt.format_day(before["day"], today) if before.get("day") else fmt.EMPTY
+        # Two spaces and a newline: a Markdown line break, one workout a line.
+        line += f"  \nΠριν: {fmt.md(done)} · {fmt.md(day)} · {fmt.md(fmt.author_of(names, before.get('author')))}"
+    return line
 
 
 def _is_double_tap(signature: tuple[Any, ...]) -> bool:
@@ -1300,30 +1462,169 @@ def _set_line(
     return line
 
 
-_OPEN_BLOCKS = "log_open_blocks"
+_ACTIVE = "log_active"
+_AUTO_RESUMED = "log_auto_resumed"
+# Stored instead of a block id right after an exercise is added: the new block
+# has no id on this side until the next read, and it is always the last one.
+_NEWEST = "__newest__"
 
 
-def _is_open(block_id: str, default: bool = True) -> bool:
-    """Whether this exercise is unfolded: the coach's choice, else `default`.
-
-    The default folds a finished exercise — one with sets that is no longer the
-    newest — so moving on to the next exercise puts the last one away by
-    itself, and it stays folded until the coach opens it. A default rather than
-    a remembered fold, so it survives the phone locking and the browser
-    session starting again.
-    """
-    chosen = st.session_state.get(_OPEN_BLOCKS)
-    if isinstance(chosen, dict) and block_id in chosen:
-        return bool(chosen[block_id])
-    return default
+def _active_choice(session_id: str) -> str | None:
+    """Which exercise the coach is on in this workout: a block id, _NEWEST, "" for
+    none open, or None when they have not said (the screen then guesses)."""
+    chosen = st.session_state.get(_ACTIVE)
+    if isinstance(chosen, dict) and session_id in chosen:
+        return str(chosen[session_id])
+    return None
 
 
-def _fold(block_id: str, closed: bool) -> None:
-    chosen = st.session_state.get(_OPEN_BLOCKS)
+def _set_active(session_id: str, block_id: str) -> None:
+    """One exercise open at a time: opening, adding or logging into one puts the
+    others away, so the one being worked on is the only form on the screen."""
+    chosen = st.session_state.get(_ACTIVE)
     if not isinstance(chosen, dict):
         chosen = {}
-    chosen[block_id] = not closed
-    st.session_state[_OPEN_BLOCKS] = chosen
+    chosen[session_id] = block_id
+    st.session_state[_ACTIVE] = chosen
+
+
+def _update_block(gym_id: str, block_id: str, values: dict[str, Any]) -> int:
+    rows = (
+        db.client()
+        .table("blocks")
+        .update(values)
+        .eq("gym_id", gym_id)
+        .eq("id", block_id)
+        .execute()
+        .data
+        or []
+    )
+    return len(rows)
+
+
+def _block_change(
+    gym_id: str,
+    session_id: str,
+    block: dict[str, Any],
+    exercise: dict[str, Any] | None,
+    rows: list[dict[str, Any]],
+    kind: str,
+) -> None:
+    """Correct an exercise already in the workout: which movement, on which όργανο, for which group.
+
+    The case it exists for: a day loaded from an old workout, done today on
+    dumbbells instead of the bar. Removing the block and adding it again lost
+    the old day's numbers; this keeps the block, its sets and their author.
+
+    The tool list is the exercise's own (011), with «Μικρή μπάρα» beside «Μπάρα»
+    once 013 has run — the same list the picker offers. An exercise that offers
+    a choice gets nothing preselected when it is new here, exactly as when it is
+    added: 40 kg of dumbbells must never be saved as 40 kg on the bar by default.
+
+    The sets stay. They are only refused a movement measured another way:
+    eight reps of bench press do not become eight seconds of plank.
+    """
+    block_id = str(block["id"])
+    current_id = str(block.get("exercise_id") or "")
+    current_tool = str(block.get("equipment") or "")
+    try:
+        choices = list(_pickable_rows(gym_id))
+    except Exception as exc:
+        st.caption(f"Ο κατάλογος δεν φορτώθηκε: {exc}")
+        return
+    if exercise is not None and all(str(r["id"]) != current_id for r in choices):
+        # A retired or merged exercise still names this block; keep it selectable.
+        choices.insert(0, exercise)
+    choices.sort(key=lambda r: fmt.fold(fmt.exercise_name(r)))
+    by_id = {str(r["id"]): r for r in choices}
+    ids = list(by_id)
+
+    st.markdown("**Αλλαγή άσκησης**")
+    chosen_id = st.selectbox(
+        "Άσκηση",
+        options=ids,
+        index=ids.index(current_id) if current_id in ids else None,
+        format_func=lambda i: fmt.exercise_name(by_id.get(i)),
+        key=f"log_chg_ex_{block_id}",
+    )
+    chosen = by_id.get(str(chosen_id or ""))
+    same_exercise = str(chosen_id or "") == current_id
+
+    tools = exercises.offered_tools(gym_id, chosen)
+    labels = exercises.tool_labels(gym_id)
+    tool: str = ""
+    if len(tools) > 1:
+        known = exercises.implement_of(chosen, current_tool if same_exercise else "")
+        default = tools.index(known) if known in tools else (None if exercises.is_choice(chosen) else 0)
+        # The exercise is in the key: a new movement asks its own question afresh.
+        picked = st.radio(
+            "Όργανο",
+            options=tools,
+            index=default,
+            format_func=lambda key: labels.get(key) or exercises.EQUIPMENT_LABELS.get(key, key),
+            horizontal=True,
+            key=f"log_chg_tool_{block_id}_{chosen_id}",
+        )
+        tool = str(picked or "")
+    elif tools:
+        tool = tools[0]
+        st.caption(f"Όργανο: {labels.get(tool) or exercises.EQUIPMENT_LABELS.get(tool, tool)}")
+
+    group: str | None = None
+    if block_columns.ready(gym_id) and chosen is not None:
+        filed = _exercise_groups(gym_id, str(chosen["id"]))
+        if len(filed) > 1:
+            group_ids = [g for g, _ in filed]
+            names = dict(filed)
+            current_group = str(block.get("muscle_group_id") or "")
+            group = st.selectbox(
+                "Μετράει για",
+                options=group_ids,
+                index=group_ids.index(current_group) if same_exercise and current_group in group_ids else 0,
+                format_func=lambda g: names.get(g, g),
+                key=f"log_chg_group_{block_id}_{chosen_id}",
+            )
+
+    if not st.button("Αποθήκευση αλλαγής", key=f"log_chg_save_{block_id}"):
+        return
+    if chosen is None:
+        ui.notice(_NOTICE, "error", "Διάλεξε άσκηση.")
+        st.rerun()
+    if len(tools) > 1 and not tool:
+        ui.notice(_NOTICE, "error", "Διάλεξε όργανο: η άσκηση γίνεται με περισσότερα από ένα.")
+        st.rerun()
+    if rows and not same_exercise:
+        new_kind = _kind_of([], chosen, tool)
+        if new_kind != kind:
+            ui.notice(
+                _NOTICE,
+                "error",
+                f"Τα σετ είναι σε {_KIND_LABELS.get(kind, kind)} και η «{fmt.exercise_name(chosen)}» "
+                f"μετριέται σε {_KIND_LABELS.get(new_kind, new_kind)}. Διάλεξε άσκηση που μετριέται το ίδιο.",
+            )
+            st.rerun()
+
+    values: dict[str, Any] = {"exercise_id": str(chosen["id"]), "equipment": tool or None}
+    if group is not None:
+        values["muscle_group_id"] = group
+    elif block_columns.ready(gym_id) and not same_exercise:
+        # The old exercise's group means nothing for the new one.
+        values["muscle_group_id"] = None
+    try:
+        touched = _update_block(gym_id, block_id, values)
+    except Exception as exc:
+        ui.notice(_NOTICE, "error", f"Η αλλαγή δεν αποθηκεύτηκε: {exc}")
+        st.rerun()
+    if not touched:
+        ui.notice(_NOTICE, "error", "Η αλλαγή δεν αποθηκεύτηκε. Δοκίμασε ξανά.")
+        st.rerun()
+    if not same_exercise or tool != exercises.implement_of(exercise, current_tool):
+        # The old day's numbers were for the old movement or tool: 20 kg dumbbells are not
+        # a starting point for the bar. The block keeps its sets; the boxes stop being primed.
+        st.session_state.pop(_LOADED + block_id, None)
+    _clear_workout_caches(gym_id, session_id)
+    ui.notice(_NOTICE, "ok", f"Αλλαγή: {_labelled(chosen, tool)}")
+    st.rerun()
 
 
 def _save_block_note(gym_id: str, block_id: str, note: str) -> int:
@@ -1383,8 +1684,9 @@ def _block_edit(
     session_author: Any,
     block_note: str = "",
     label: str = "",
+    block: dict[str, Any] | None = None,
 ) -> None:
-    """Take a set back, write on the exercise, or take the whole exercise out.
+    """Change the exercise or its όργανο, take a set back, write on it, or take it out.
 
     Behind a closed expander and not beside «Καταχώρηση σετ», which is the
     button the same thumb is aiming at forty times an hour. Nothing here asks
@@ -1396,13 +1698,16 @@ def _block_edit(
     # another.
     open_key = f"log_fix_open_{block_id}"
     if st.button(
-        "Κλείσιμο" if st.session_state.get(open_key) else "Σχόλιο / αφαίρεση άσκησης",
+        "Κλείσιμο" if st.session_state.get(open_key) else "Αλλαγή / σχόλιο / αφαίρεση",
         key=f"log_fix_{block_id}",
     ):
         st.session_state[open_key] = not st.session_state.get(open_key)
         st.rerun()
 
     if st.session_state.get(open_key):
+        if block is not None:
+            _block_change(gym_id, session_id, block, exercise, rows, kind)
+            st.divider()
         _block_note_form(gym_id, session_id, block_id, block_note)
         if rows:
             st.divider()
@@ -1626,6 +1931,7 @@ def _block_card(
     session_author: Any,
     today: date,
     newest: bool = True,
+    following: str = "",
 ) -> None:
     block_id = str(block["id"])
 
@@ -1667,16 +1973,18 @@ def _block_card(
     # expander never tells the script whether it is open, so the coach's choice
     # could not be remembered — and it would forbid the correction panel from
     # living inside it.
-    open_now = _is_open(block_id, default=newest or not rows)
-    with st.container(border=True):
+    open_now = newest
+    # The open card is the one being logged: marked in orange (_ACTIVE_CSS) so
+    # it is found at a glance between sets, every other card a single line.
+    with st.container(border=True, key="log_active_card" if open_now else None):
         title_col, fold_col = st.columns([5, 1], vertical_alignment="center")
-        title_col.markdown(f"**{fmt.md(heading)}**")
+        title_col.markdown(f"{'### ' if open_now else '**'}{fmt.md(heading)}{'' if open_now else '**'}")
         if fold_col.button(
             "▾" if open_now else "▸",
             key=f"log_fold_{block_id}",
             help="Δίπλωσε την άσκηση" if open_now else "Άνοιξε την άσκηση",
         ):
-            _fold(block_id, closed=open_now)
+            _set_active(session_id, "" if open_now else block_id)
             st.rerun()
 
         if not open_now:
@@ -1697,7 +2005,8 @@ def _block_card(
         if rows:
             _set_rows(gym_id, session_id, athlete_id, rows, kind, names, session_author)
             if st.button("✓ Τέλος άσκησης", key=f"log_done_{block_id}"):
-                _fold(block_id, closed=True)
+                # On to the next exercise on the sheet, if there is one.
+                _set_active(session_id, following)
                 st.rerun()
         else:
             st.caption(f"Κανένα σετ ακόμα · {_KIND_LABELS.get(kind, kind)}")
@@ -1706,7 +2015,7 @@ def _block_card(
 
         _block_edit(
             gym_id, session_id, athlete_id, block_id, exercise, rows, kind, names,
-            session_author, str(block.get("note") or ""), label,
+            session_author, str(block.get("note") or ""), label, block,
         )
 
         # The first set starts on the prescription; every one after it on the
@@ -1746,6 +2055,7 @@ def _block_card(
             return
 
         _clear_workout_caches(gym_id, session_id)
+        _set_active(session_id, block_id)
         written = fmt.format_set(values, kind)
         ui.notice(
             _NOTICE,
@@ -2142,6 +2452,7 @@ def _superset_picker(
             st.rerun()
         _clear_workout_caches(gym_id, session_id)
         _forget_recent(gym_id, athlete_id)
+        _set_active(session_id, _NEWEST)
         ui.notice(_NOTICE, "ok", "Μπήκε super set: " + " + ".join(
             _labelled(exercise, tool) for exercise, tool in picked  # type: ignore[misc]
         ))
@@ -2160,6 +2471,7 @@ def _superset_card(
     session_author: Any,
     today: date,
     newest: bool,
+    following: str = "",
 ) -> None:
     """Two exercises, one card, one form: a round is a set of each.
 
@@ -2173,19 +2485,19 @@ def _superset_card(
         # Time or distance in a pair: each half keeps its own form.
         for i, block in enumerate(pair):
             _block_card(gym_id, session_id, athlete_id, block, resolved[i], sets_of.get(str(block["id"]), []),
-                        lasts[i], names, session_author, today, newest=newest)
+                        lasts[i], names, session_author, today, newest=newest, following=following)
         return
 
     labels = [_labelled(resolved[i], str(b.get("equipment") or "")) for i, b in enumerate(pair)]
     rounds = min(len(sets_of.get(str(b["id"]), [])) for b in pair)
     any_sets = any(sets_of.get(str(b["id"])) for b in pair)
-    open_now = _is_open(first_id, default=newest or not any_sets)
-    with st.container(border=True):
+    open_now = newest
+    with st.container(border=True, key="log_active_card" if open_now else None):
         title_col, fold_col = st.columns([5, 1], vertical_alignment="center")
         heading = "Super set · " + " + ".join(labels) + (f" · {rounds} γύροι" if rounds else "")
-        title_col.markdown(f"**{fmt.md(heading)}**")
+        title_col.markdown(f"{'### ' if open_now else '**'}{fmt.md(heading)}{'' if open_now else '**'}")
         if fold_col.button("▾" if open_now else "▸", key=f"log_fold_{first_id}"):
-            _fold(first_id, closed=open_now)
+            _set_active(session_id, "" if open_now else first_id)
             st.rerun()
         if not open_now:
             return
@@ -2200,7 +2512,7 @@ def _superset_card(
                         names, session_author, str(block.get("note") or ""), labels[i])
 
         if any_sets and st.button("✓ Τέλος super set", key=f"log_done_{first_id}"):
-            _fold(first_id, closed=True)
+            _set_active(session_id, following)
             st.rerun()
 
         with st.form(f"log_ss_{first_id}", clear_on_submit=True):
@@ -2256,6 +2568,7 @@ def _superset_card(
         _clear_workout_caches(gym_id, session_id)
         return
     _clear_workout_caches(gym_id, session_id)
+    _set_active(session_id, first_id)
     ui.notice(_NOTICE, "ok", "Super set · " + " + ".join(
         fmt.format_set(values[i], kinds[i]) for i in range(2)) + (f" × {times}" if times > 1 else ""))
     st.rerun()
@@ -2281,6 +2594,8 @@ def _put_in_workout(
 
     _clear_workout_caches(gym_id, session_id)
     _forget_recent(gym_id, athlete_id)
+    # The exercise just added is the one about to be done: it opens, the rest fold.
+    _set_active(session_id, _NEWEST)
     ui.notice(_NOTICE, "ok", f"Μπήκε: {_labelled(by_id.get(exercise_id) or {}, equipment)}")
     st.rerun()
 
@@ -2505,6 +2820,7 @@ def _new_exercise(gym_id: str, session_id: str, athlete_id: str, next_position: 
 
     _clear_workout_caches(gym_id, session_id)
     _forget_recent(gym_id, athlete_id)
+    _set_active(session_id, _NEWEST)
     ui.notice(_NOTICE, "ok", f"{name.strip()} · {gear_label} — μπήκε στην προπόνηση.")
     st.rerun()
 
@@ -2620,6 +2936,7 @@ def _edit_session(
             # exactly which sets were already deleted before this.
             _clear_workout_caches(gym_id, session_id)
             st.session_state.pop("session_id", None)
+            open_workouts.close(session_id)
             ui.clear_undo(_NOTICE)
             # Same stop-state as finishing, for the same reason: render() opens a
             # fresh workout whenever session_id is empty, so without this the
@@ -3038,6 +3355,9 @@ def _workout(gym_id: str, athlete: dict[str, Any], session: dict[str, Any]) -> N
         )
         + "**"
     )
+    # Side by side they cut each other's labels to «📅 Άλλη μ…» on a phone.
+    _date_control(gym_id, session, day or today, today)
+    _save_as_program(gym_id, athlete, session)
 
     try:
         blocks = _blocks(gym_id, session_id)
@@ -3132,12 +3452,36 @@ def _workout(gym_id: str, athlete: dict[str, Any], session: dict[str, Any]) -> N
         target = _target_of(gym_id, block) if block.get("program_item_id") else None
         return fmt.integer((target or {}).get("sets")) or 0
 
-    current = next(
+    guess = next(
         (b for b in blocks if planned(b) and len(by_block.get(str(b["id"]), [])) < planned(b)),
         blocks[-1] if blocks else None,
     )
+    # What the coach said wins over the guess: the exercise they just added,
+    # logged into or opened. The guess alone sent a coach who added an exercise
+    # to a loaded workout back to the loaded one after the new one's first set.
+    chosen = _active_choice(session_id)
+    by_id = {str(b["id"]): b for b in blocks}
+    if chosen == _NEWEST:
+        current = blocks[-1] if blocks else None
+        if current is not None:
+            _set_active(session_id, str(current["id"]))
+    elif chosen == "":
+        current = None
+    elif chosen in by_id:
+        current = by_id[chosen]
+    else:
+        current = guess
 
     pairs = block_columns.pairs(blocks)
+    # Each card's head, in order: where «Τέλος άσκησης» goes next.
+    heads: list[str] = []
+    for block in blocks:
+        pair_key = str(block.get("superset_id") or "")
+        head = str(pairs[pair_key][0]["id"]) if pair_key in pairs else str(block["id"])
+        if head not in heads:
+            heads.append(head)
+    following = {head: (heads[i + 1] if i + 1 < len(heads) else "") for i, head in enumerate(heads)}
+
     drawn: set[str] = set()
     for block in blocks:
         exercise_id = str(block.get("exercise_id") or "")
@@ -3151,7 +3495,7 @@ def _workout(gym_id: str, athlete: dict[str, Any], session: dict[str, Any]) -> N
                 gym_id, session_id, athlete_id, pair,
                 [_resolve_exercise(gym_id, catalogue, canonical, str(b.get("exercise_id") or "")) for b in pair],
                 by_block, [last_of(b) for b in pair], names, session.get("logged_by"), today,
-                newest=current in pair,
+                newest=current in pair, following=following.get(str(pair[0]["id"]), ""),
             )
             continue
         _block_card(
@@ -3166,6 +3510,7 @@ def _workout(gym_id: str, athlete: dict[str, Any], session: dict[str, Any]) -> N
             session.get("logged_by"),
             today,
             newest=block is current,
+            following=following.get(str(block["id"]), ""),
         )
 
     with recap_slot:
@@ -3207,7 +3552,19 @@ def _workout(gym_id: str, athlete: dict[str, Any], session: dict[str, Any]) -> N
             st.error("Η προπόνηση δεν έκλεισε. Δοκίμασε ξανά.")
             return
         st.session_state.pop("session_id", None)
-        st.session_state[_FINISHED] = {"session_id": session_id, "athlete_id": athlete_id}
+        # Finished is off the tabs. With a second athlete still training, the
+        # screen goes straight to them: the finished page would put the coach
+        # one tap away from the workout they are standing next to.
+        after = open_workouts.close(session_id)
+        if after:
+            nav.open_workout(after["session_id"], after["athlete"])
+            ui.notice(
+                _NOTICE, "ok",
+                f"✓ Ολοκληρώθηκε: {athlete.get('full_name') or ''}. "
+                f"Συνεχίζεις με {after['athlete'].get('full_name') or ''}.",
+            )
+        else:
+            st.session_state[_FINISHED] = {"session_id": session_id, "athlete_id": athlete_id}
         # A finished workout must not be what a reconnect reopens — or worse,
         # a fresh empty one started in its place.
         nav.remember(None)
@@ -3226,6 +3583,110 @@ def _workout(gym_id: str, athlete: dict[str, Any], session: dict[str, Any]) -> N
 
 # ---------------------------------------------------------------------------
 
+# ---------------------------------------------------------------------------
+# Two or three athletes at once
+# ---------------------------------------------------------------------------
+
+
+def _switch_tab(key: str) -> None:
+    chosen = st.session_state.get(key)
+    entry = next((e for e in open_workouts.listed() if e["session_id"] == chosen), None)
+    if entry:
+        nav.open_workout(entry["session_id"], entry["athlete"])
+
+
+def _close_tab(session_id: str) -> None:
+    """Off the tabs, not finished: it stays active and «Συνέχεια» on the sheet reopens it."""
+    after = open_workouts.close(session_id)
+    if after:
+        nav.open_workout(after["session_id"], after["athlete"])
+
+
+def _add_athlete_tab(gym_id: str, key: str) -> None:
+    from views import athletes as athletes_view
+
+    chosen = st.session_state.get(key)
+    athlete = next((a for a in athletes_view._athletes(gym_id) if str(a["id"]) == chosen), None)
+    if athlete:
+        # Their workout already open today is the one to continue; otherwise no
+        # session id, and render() starts this athlete's own, on their own sheet.
+        try:
+            today_row = athletes_view._todays_session(gym_id, str(athlete["id"]))
+        except Exception:
+            today_row = None
+        active = today_row and (today_row.get("status") or "") == "active"
+        nav.open_workout(str(today_row["id"]) if active else None, athlete)
+    st.session_state.pop(key, None)
+
+
+def _workout_tabs(gym_id: str, current: str | None) -> None:
+    """One tab per athlete in a personal session for two or three, and «+ Αθλητής».
+
+    Each tab is that athlete's own workout; switching is one tap and never
+    moves a set from one sheet to another.
+    """
+    entries = open_workouts.listed()
+    # Two or more, or — on the page after «Τέλος» / a deletion — anyone still
+    # training, so the coach is one tap from them.
+    if len(entries) >= 2 or (current is None and entries):
+        names = {e["session_id"]: str(e["athlete"].get("full_name") or fmt.EMPTY) for e in entries}
+        key = f"log_tabs_{current or 'none'}"
+        st.session_state[key] = current
+        st.segmented_control(
+            "Ανοιχτές προπονήσεις",
+            options=[e["session_id"] for e in entries],
+            format_func=lambda sid: names.get(sid, fmt.EMPTY),
+            key=key,
+            on_change=_switch_tab,
+            args=(key,),
+            label_visibility="collapsed",
+        )
+    if current is None:
+        return
+    add_col, close_col = st.columns(2)
+    with add_col:
+        with st.popover("+ Αθλητής", key="log_tab_add_pop", use_container_width=True):
+            st.caption("Περσοναλ για 2–3: κάθε αθλητής γράφεται στη δική του καρτέλα.")
+            from views import athletes as athletes_view
+
+            try:
+                roster = athletes_view._athletes(gym_id)
+            except Exception as exc:
+                st.error("Οι αθλητές δεν φορτώθηκαν.")
+                st.caption(str(exc))
+                roster = []
+            taken = {str(e["athlete"].get("id")) for e in entries}
+            options = [str(a["id"]) for a in roster if str(a["id"]) not in taken]
+            by_id = {str(a["id"]): str(a.get("full_name") or fmt.EMPTY) for a in roster}
+            pick_key = "log_tab_add_pick"
+            st.selectbox(
+                "Αθλητής",
+                options=options,
+                index=None,
+                format_func=lambda aid: by_id.get(aid, fmt.EMPTY),
+                placeholder="Διάλεξε αθλητή",
+                key=pick_key,
+            )
+            st.button(
+                "Άνοιγμα προπόνησης",
+                key="log_tab_add_go",
+                type="primary",
+                disabled=not st.session_state.get(pick_key),
+                on_click=_add_athlete_tab,
+                args=(gym_id, pick_key),
+            )
+    if len(entries) >= 2:
+        with close_col:
+            st.button(
+                "Κλείσιμο καρτέλας",
+                key=f"log_tab_close_{current}",
+                help="Η προπόνηση μένει ανοιχτή· τη βρίσκεις στον αθλητή.",
+                on_click=_close_tab,
+                args=(current,),
+                use_container_width=True,
+            )
+
+
 def render() -> None:
     gym_id = db.gym_id()
     if not gym_id:
@@ -3234,11 +3695,23 @@ def render() -> None:
         return
 
     nav.recall(gym_id)
+    open_workouts.recall(gym_id)
     athlete = st.session_state.get("athlete")
     if not isinstance(athlete, dict) or not athlete.get("id"):
         # Navigation state is written by four different screens, so a malformed
         # value is dropped rather than carried into a query.
         st.session_state.pop("athlete", None)
+        # After a crash or on another device: this coach's unfinished workouts
+        # come back by themselves, every one as a tab. Once per browser
+        # session, so leaving them on purpose is not undone.
+        if not st.session_state.get(_AUTO_RESUMED):
+            st.session_state[_AUTO_RESUMED] = True
+            mine = open_workouts.unfinished_of_mine(gym_id)
+            if mine:
+                open_workouts.resume(mine)
+                ui.notice(_NOTICE, "ok", "Συνέχεια: " + ", ".join(
+                    str(e["athlete"].get("full_name") or "") for e in mine))
+                st.rerun()
         st.header("Προπόνηση")
         st.info("Διάλεξε πρώτα αθλητή από τους «Αθλητές».")
         if st.button("Στους αθλητές", key="log_pick_athlete", type="primary"):
@@ -3250,6 +3723,9 @@ def render() -> None:
     ui.flush_undo(_NOTICE, lambda payload: _undo_restore(gym_id, payload), scope=athlete_id)
 
     finished = st.session_state.get(_FINISHED)
+    if isinstance(finished, dict):
+        # The page after «Τέλος» still shows who else is mid-workout.
+        _workout_tabs(gym_id, None)
     stored = str(st.session_state.get("session_id") or "")
     if isinstance(finished, dict) and stored and stored != str(finished.get("session_id") or ""):
         # The screen was handed a workout — reopened from Αθλητές, started from
@@ -3272,4 +3748,6 @@ def render() -> None:
         return
 
     nav.remember(athlete_id, str(session["id"]))
+    open_workouts.register(athlete, str(session["id"]))
+    _workout_tabs(gym_id, str(session["id"]))
     _workout(gym_id, athlete, session)

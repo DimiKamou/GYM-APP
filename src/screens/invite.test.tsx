@@ -73,9 +73,19 @@ function identity(who: 0 | 1 = 0, overrides: Partial<AuthContextValue> = {}): Au
     missingEnv: [],
     resolvedOffline: false,
     isDemo: true,
+    athlete: null,
+    oauthProviders: [],
     error: null,
     signInWithOtp: async () => {},
     verifyOtp: async () => {},
+    signInWithPassword: async () => {},
+    signUpWithPassword: async () => ({ needsCode: false }),
+    signInWithProvider: async () => {},
+    completeOAuth: async () => {},
+    changePassword: async () => {},
+    deleteAccount: async () => {},
+    demoPersona: 'staff',
+    setDemoPersona: () => {},
     signOut: async () => {},
     reload: async () => {},
     ...overrides,
@@ -173,7 +183,8 @@ function buttons(scope: ParentNode): HTMLButtonElement[] {
 }
 
 function buttonWithText(scope: ParentNode, text: string): HTMLButtonElement {
-  const found = buttons(scope).find((button) => textOf(button).includes(text))
+  // The label a sighted coach reads, or the name an icon-only button gives assistive tech.
+  const found = buttons(scope).find((button) => `${textOf(button)} ${button.getAttribute('aria-label') ?? ''}`.includes(text))
   if (!found) throw new Error(`no button reading "${text}"`)
   return found
 }
@@ -416,6 +427,14 @@ describe('redeeming an invite', () => {
 describe('the pending list', () => {
   it('lets an owner revoke, and shows a trainer the same actions disabled with a reason', async () => {
     const ownerView = render(<TeamScreen />)
+    await settle()
+    // Pending invites have their own tab, its count beside the name.
+    const invitesTab = Array.from(ownerView.querySelectorAll<HTMLElement>('[role="tab"]')).find((el) =>
+      textOf(el).includes(i18n.t('team.tabInvites')),
+    )
+    expect(textOf(invitesTab)).toMatch(/\d/)
+    if (!invitesTab) throw new Error('no invites tab')
+    await click(invitesTab)
     await settle()
     expect(textOf(ownerView)).toContain('lena@ironlab.gr')
 
