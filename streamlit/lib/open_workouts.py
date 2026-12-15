@@ -153,3 +153,70 @@ def recall(gym_id: str) -> None:
         for a, s in pairs
         if a in athletes and active.get(s) == a
     ]
+
+
+def unfinished_of_mine(gym_id: str) -> list[dict[str, Any]]:
+    """The signed-in coach's workouts still open from the last four hours, oldest first.
+
+    What a crash, a dead battery or a new tablet leaves behind: the sessions
+    are still `active` in the database, only this browser forgot them. Older
+    than four hours is a workout someone forgot to close, not one in progress.
+    """
+    from datetime import datetime, timedelta, timezone
+
+    from lib import db
+
+    me = str((db.me() or {}).get("id") or "")
+    if not me:
+        return []
+    since = (datetime.now(timezone.utc) - timedelta(seconds=TTL_SECONDS)).isoformat()
+    try:
+        sessions = (
+            db.client()
+            .table("sessions")
+            .select("id, athlete_id, started_at")
+            .eq("gym_id", gym_id)
+            .eq("logged_by", me)
+            .eq("status", "active")
+            .is_("deleted_at", "null")
+            .gte("started_at", since)
+            .order("started_at")
+            .execute()
+            .data
+            or []
+        )
+        if not sessions:
+            return []
+        athletes = {
+            str(row["id"]): row
+            for row in (
+                db.client()
+                .table("athletes")
+                .select("id, full_name, plan_phase, plan_focus, coach_membership_id")
+                .eq("gym_id", gym_id)
+                .in_("id", sorted({str(s["athlete_id"]) for s in sessions}))
+                .is_("deleted_at", "null")
+                .execute()
+                .data
+                or []
+            )
+        }
+    except Exception:
+        return []
+    # One per athlete, the newest: a second «Νέα προπόνηση» left the first open.
+    latest: dict[str, dict[str, Any]] = {}
+    for row in sessions:
+        athlete = athletes.get(str(row["athlete_id"]))
+        if athlete:
+            latest[str(row["athlete_id"])] = {"athlete": athlete, "session_id": str(row["id"])}
+    return list(latest.values())[-MAX_OPEN:]
+
+
+def resume(entries: list[dict[str, Any]]) -> None:
+    """Every one of them back as a tab, the newest on screen."""
+    from lib import nav
+
+    for entry in entries:
+        register(entry["athlete"], entry["session_id"])
+    if entries:
+        nav.open_workout(entries[-1]["session_id"], entries[-1]["athlete"])

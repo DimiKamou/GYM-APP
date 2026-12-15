@@ -4,17 +4,23 @@ One codebase, three outlets:
 
 | Outlet | What it is | How it updates |
 |---|---|---|
-| Website / PWA | `dist/` on Firebase Hosting | `firebase deploy` |
-| Android app | Capacitor shell in `android/`, the same `dist/` inside it | Capgo live update, or a Play release |
-| iPhone app | Capacitor shell in `ios/`, the same `dist/` inside it | Capgo live update, or an App Store release |
+| Website / PWA | `dist/` on Firebase Hosting; iPhone users add it to the home screen | `firebase deploy` |
+| Android app (Play) | Trusted Web Activity in `twa/`: Chrome showing the website, full screen | `firebase deploy` — the same deploy |
+| iPhone app (App Store) | **Not now.** Capacitor shell in `ios/`, kept for when it is | Capgo, or an App Store release |
 | Streamlit pilot | `streamlit/`, untouched by all of this | Merge to `main` |
 
-The store apps load the build **from the phone**, not from the website. That is what makes them
-pass App Review (a remote-website wrapper is rejected under 4.2) and what makes them open with no
-signal. The price: a website deploy does not reach them by itself — Capgo does (§5).
+**Chosen: PWA + TWA.** One deploy updates the website, every installed PWA and the Play app;
+no Capgo subscription. The Play app is the website, so it needs one load with signal before it
+works offline (the service worker then serves it, as on the web).
 
-Order: **Android first.** iOS needs a Mac (or a cloud Mac) and $99/year, and nothing in the
-Android path depends on it.
+The Capacitor shells (`android/`, `ios/`) stay in the repository for one reason: the App Store
+rejects a remote-website wrapper (4.2), so an iPhone store app — if it is ever wanted — has to be
+Capacitor (§4, §5). `android/` is **not** uploaded to Play: it has the same app id as `twa/`,
+and Play holds one app per id.
+
+iPhone without the App Store: Safari → Share → «Προσθήκη στην οθόνη Αφετηρίας». There the
+Google / Microsoft buttons are hidden (the redirect finishes in Safari and the installed app
+stays signed out); trainers use username + password, athletes the email code.
 
 ---
 
@@ -69,69 +75,67 @@ npm ci
 npm run native:sync        # vite build + cap sync: dist/ → android/ and ios/
 ```
 
-## 3. Android
+## 3. Android — the TWA in `twa/`
 
-### 3.1 Tools
-Android Studio (it brings the SDK and JDK 21). `npm run native:android` builds, syncs and opens
-the project. Run it on a real phone first: sign in as a trainer, log a set offline, come back
-online, sign in as an athlete with Google.
+### 3.1 Tools, once
+JDK 17+ and the Android SDK (Android Studio brings both; or Bubblewrap installs its own on first
+run). `twa/twa-manifest.json` is the source of the project — host, colours, version, shortcuts.
 
-### 3.2 Icons and splash
-Generated from the PH mark in `public/icons/icon.svg`; the sources are in `assets/`. After
-changing them:
+### 3.2 The domain
+The app opens `https://app.powerhouse.gr/` (`host` in `twa-manifest.json`). If the final domain
+is different, change `host` and every URL in that file, then:
 
 ```bash
-npx @capacitor/assets generate --android --ios \
-  --iconBackgroundColor '#0B0A0C' --iconBackgroundColorDark '#0B0A0C' \
-  --splashBackgroundColor '#FBF8F5' --splashBackgroundColorDark '#0B0A0C'
-git checkout android/app/src/main/AndroidManifest.xml   # the tool reformats it; keep ours
+cd twa && npx @bubblewrap/cli update      # regenerates the Android project from twa-manifest.json
+sed -i 's/jcenter()/mavenCentral()/g' build.gradle
 ```
 
-### 3.3 Version
-`android/app/build.gradle` → `versionCode` (integer, +1 on **every** upload) and `versionName`
-(what people see). A live update does not touch either.
+The site must be live on that domain, over HTTPS, before the app can open full screen.
 
-### 3.4 Signing
-Android Studio → Build → Generate Signed App Bundle → create a **new upload keystore**. Back it up
-off the laptop with both passwords. With Play App Signing (default) Google holds the real key; a
-lost upload key can be reset through support, a lost app-signing key could not.
+### 3.3 Upload key and build
+```bash
+cd twa
+npx @bubblewrap/cli build        # first run: offers to create android.keystore (alias "upload")
+```
+Output: `app-release-bundle.aab` (for Play) and `app-release-signed.apk` (to try on a phone).
+**Back up `android.keystore` and both passwords off the laptop**; it is git-ignored on purpose.
+With Play App Signing (the default) a lost upload key can be reset through support.
 
-Output: `android/app/release/app-release.aab`.
+Version: `appVersionCode` (+1 on **every** upload) and `appVersionName` in `twa-manifest.json`,
+then `npx @bubblewrap/cli update`. Only a change to the app itself (name, icon, colours, domain)
+needs a new upload; screens and logic ship with `firebase deploy`.
+
+### 3.4 Digital Asset Links — without it the app shows an address bar
+`public/.well-known/assetlinks.json` lists the keys allowed to open the site full screen. Replace
+both placeholders:
+- the **upload key**: `npx @bubblewrap/cli fingerprint generateAssetLinks` prints it;
+- the **Play app signing key**: Play Console → Test and release → App integrity → App signing →
+  SHA-256.
+
+`firebase deploy`, then check `https://<domain>/.well-known/assetlinks.json` opens. The first
+internal-testing install shows a URL bar until this is right; nothing else is wrong if it does.
 
 ### 3.5 Play Console
 - Create the app → **Internal testing** → upload the `.aab`. Your trainers get it in minutes.
-- **Listing** (Greek, plus English): 80-character short description, full description,
-  `store/play-icon-512.png`, a 1024×500 feature graphic, ≥2 phone screenshots. Take the
-  screenshots from `npm run dev` with no `.env` — the seeded demo gym, so no real athlete appears
-  in a public listing. Settings → «Δες την εφαρμογή ως αθλητής» shows the athlete panel.
+- **Listing** (Greek, plus English): `store/listing/el.md` / `en.md`, `store/play-icon-512.png`,
+  the feature graphic and phone screenshots in `store/listing/`. New screenshots come from
+  `npm run dev` with no `.env` — the seeded demo gym, so no real athlete appears in a public
+  listing.
 - **App access**: a reviewer username + password (a demo trainer, created the way Streamlit
   creates trainers). The reviewer cannot receive an email code.
 - **Privacy policy**: `https://<domain>/privacy` (fill in the `[brackets]` in `public/privacy.html`).
 - **Account deletion URL**: `https://<domain>/delete-account`. In-app deletion exists in both panels.
 - **Data safety**: collects name, email, health & fitness (workouts; notes may mention
   injuries); encrypted in transit; deletable on request; not shared (Supabase and Firebase are
-  processors); no ads. `allowBackup` is off, so nothing goes to Google Drive backups.
+  processors); no ads.
 - **Health apps declaration**: fitness tracking, not a medical device.
 - **Target audience** 18+, content-rating questionnaire, ads: none.
 - Path: Internal → Closed (12 × 14 days if personal) → Production.
 
-### 3.6 Optional: links open in the app
-Invite and share links open in the browser today, which works. To open them in the app instead
-(Android App Links), add to `MainActivity` in `AndroidManifest.xml`:
-
-```xml
-<intent-filter android:autoVerify="true">
-  <action android:name="android.intent.action.VIEW" />
-  <category android:name="android.intent.category.DEFAULT" />
-  <category android:name="android.intent.category.BROWSABLE" />
-  <data android:scheme="https" android:host="<domain>" android:pathPrefix="/welcome" />
-  <data android:pathPrefix="/join" />
-</intent-filter>
-```
-
-and put the **App signing key** SHA-256 (Play Console → App integrity) into
-`public/.well-known/assetlinks.json`. `src/native/links.ts` already routes such a link in place.
-This is a native change: it ships with a store release, not a live update.
+### 3.6 Sign-in inside the app
+Trainers: username + password, as on the web. Athletes: Google / Microsoft open the provider in
+the same Chrome window and come back to `https://<domain>/auth/callback` — the website's own
+redirect URL (§1.2); `gr.powerhouse.app://` is only for the Capacitor apps.
 
 ## 4. iOS — when you decide it is needed
 
@@ -164,13 +168,16 @@ Version / Build in the General tab (Build +1 on every upload). Product → Archi
 
 ## 5. Live updates (Capgo)
 
+Only for the Capacitor iPhone app, if it ever exists; the Play app (TWA) is updated by
+`firebase deploy`.
+
 What it does: a merged change to `src/` reaches installed store apps without a store review,
 downloaded in the background and applied **when someone taps the update banner** — the same
 banner and the same «not while the outbox holds writes» rule as the website
 (`src/native/liveUpdate.ts`, `autoUpdate: 'onlyDownload'`).
 
 What it cannot do: anything native — a new plugin, a permission, the icon, the app id, the
-manifest. Those need §3/§4 again. Capgo refuses a bundle built against another native version.
+manifest. Those need §4 again. Capgo refuses a bundle built against another native version.
 
 Both stores allow this for JS/HTML/CSS that does not change what the app is for (Apple's
 Developer Program License Agreement on interpreted code,
@@ -196,8 +203,9 @@ self-hosted update server instead (`updateUrl` in `capacitor.config.ts`) if that
 
 | Change | Website | Store apps |
 |---|---|---|
-| Screen, text, logic in `src/` | `firebase deploy` | Capgo upload |
-| New Capacitor plugin, permission, icon, splash, app name | — | store release (§3/§4) |
+| Screen, text, logic in `src/` | `firebase deploy` — Play app included | (Capacitor iPhone app only) Capgo upload |
+| App name, icon, colours, domain of the Play app | — | `twa-manifest.json` → `bubblewrap update` + `build` → Play upload |
+| New Capacitor plugin, permission, icon, splash | — | store release (§4) |
 | SQL migration | paste in Supabase | nothing (the capability probe covers the gap) |
 | Streamlit | merge to `main` | — |
 
@@ -206,7 +214,11 @@ self-hosted update server instead (`updateUrl` in `capacitor.config.ts`) if that
 - `android/` and `ios/` are generated by `npx cap add` and then **edited by hand** (scheme,
   `allowBackup`, Info.plist). Commit them; never delete and regenerate without carrying the
   edits over. `npx cap sync` is safe — it only copies `dist/` and the plugin list.
-- `public/.well-known/assetlinks.json` matters only for §3.6 now. It still deploys
+- `public/.well-known/assetlinks.json` is what lets the Play app open full screen (§3.4). It deploys
   (`firebase.json` no longer ignores dotfiles).
-- The service worker is not registered inside the store apps — the build is already on the
+- The service worker is not registered inside the Capacitor apps — the build is already on the
   device, and a second cache would fight Capgo's bundle swap.
+- `twa/` is generated by Bubblewrap from `twa/twa-manifest.json`; edit that file and run
+  `npx @bubblewrap/cli update`, never the Gradle files (one exception: `jcenter()` →
+  `mavenCentral()`, repeated after every update). The service worker **does** run in the Play
+  app: it is Chrome.

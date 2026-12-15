@@ -260,6 +260,27 @@ describe('starting from somewhere', () => {
   })
 })
 
+describe('last time', () => {
+  it('says how many workouts in a row stayed at the same kilos', async () => {
+    const bench = (await repo.listExercises(GYM)).find((e) => e.nameEn === 'Bench Press')
+    if (!bench) throw new Error('no bench in the seed')
+    // The seed's last bench is 72.5; two more at 72.5 make three in a row.
+    for (const hour of ['06', '07']) {
+      const id = newId()
+      const blockId = newId()
+      await repo.createSession(GYM, { id, athleteId: NIKOS, startedAt: `${TODAY}T${hour}:00:00Z` })
+      await repo.addBlock(GYM, id, blockId, bench.id, 0)
+      await repo.addSet(GYM, { id: newId(), blockId, kind: 'weight_reps', position: 0, loadKg: 72.5, reps: 6 })
+      await repo.finishSession(GYM, id)
+    }
+    const sessionId = await newSession()
+    await repo.addBlock(GYM, sessionId, newId(), bench.id, 0)
+    const host = renderLog(sessionId)
+    await settle()
+    expect(textOf(host.querySelector('[data-testid="same-load"]'))).toBe('(3 προπονήσεις στα 72,5 kg)')
+  })
+})
+
 describe('programmes and links follow the server’s rules', () => {
   it('lets only the owner write a programme, and puts the first one in use at once', async () => {
     const trainer = createLocalRepo({ storage: memoryStorage(), seed: buildSeed({ today: TODAY }), actingMembershipId: SEED_IDS.trainer })

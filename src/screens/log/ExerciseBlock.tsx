@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next'
 
 import { useLastPerformance } from '@/data/hooks'
 import { blockEquipment } from '@/domain/analytics'
-import { formatLastPerformance, type Locale } from '@/domain/format'
+import { formatLastPerformance, formatWeight, type Locale } from '@/domain/format'
 import { setsSummary } from '@/domain/recap'
 import type { Block, Equipment, Exercise, SetKind, Uuid, WorkoutSet } from '@/domain/types'
 import { Button, Card, CategoryPill, Chip, Icon, Segmented } from '@/ui'
@@ -208,6 +208,15 @@ export function ExerciseBlock({
             <span className="num" style={{ color: 'var(--th-ink)', fontWeight: 600 }}>
               {formatLastPerformance(last.data, locale)}
               {implement ? ` · ${t(`equipmentTypes.${implement}`)}` : ''}
+              {last.data.sameLoad && last.data.sameLoad.workouts >= 2 ? (
+                <span data-testid="same-load" style={{ color: 'var(--th-brand)', fontWeight: 700 }}>
+                  {' '}
+                  {t('log.sameLoad', {
+                    count: last.data.sameLoad.workouts,
+                    kg: formatWeight(last.data.sameLoad.kg, locale, { unit: true }),
+                  })}
+                </span>
+              ) : null}
             </span>
           </>
         ) : (

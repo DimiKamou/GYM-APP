@@ -41,9 +41,11 @@ feature is.
   survive only for removing an athlete or a trainer.
 - **The service worker ships** on the web. A new build waits for a tap on the update banner, and
   the button waits while the outbox holds writes. `sw.js` must stay `no-cache` in `firebase.json`.
-- **The store apps are Capacitor** (`android/`, `ios/`, `STORES.md`), the build served from the phone.
-  No service worker there; Capgo live updates reach the same banner under the same rule. Native edits
-  in `android/` and `ios/` are hand-made — never regenerate those folders without carrying them over.
+- **Play gets a TWA (`twa/`), iPhone gets the PWA.** The Play app is the website full screen, so
+  `firebase deploy` updates it; `twa/twa-manifest.json` is its source, and `assetlinks.json` must name
+  its keys or it shows an address bar. The Capacitor shells (`android/`, `ios/`) stay only for a
+  future App Store app (a web wrapper fails review 4.2); `android/` is never uploaded — same app id.
+  Their native edits are hand-made — never regenerate those folders without carrying them over.
 - **The brand is PowerHouse, for now.** It is `brand.name` in `src/i18n/`, the manifest, `index.html`
   and the icons. The badge is `public/brand/logo.svg`, redrawn from the gym's own; every icon, splash and
   store graphic is rendered from it, so no phone depends on the font its lettering is set in. Storage keys stay `trainhub.*` — renaming one signs everyone out and orphans the outbox.

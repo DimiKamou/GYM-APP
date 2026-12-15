@@ -37,3 +37,15 @@ venv/
 # Streamlit Community Cloud reads for the theme, and it has to stay tracked.
 .streamlit/secrets.toml
 streamlit/.streamlit/secrets.toml
+
+# The Play Store app (twa/). The upload keystore never enters the repository:
+# lose it to a leak and anyone can sign an update; back it up off the laptop.
+twa/build/
+twa/app/build/
+twa/.gradle/
+twa/local.properties
+twa/*.keystore
+twa/*.jks
+twa/*.aab
+twa/*.apk
+twa/*.idsig

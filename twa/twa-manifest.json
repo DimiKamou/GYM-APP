@@ -1,0 +1,60 @@
+{
+  "packageId": "gr.powerhouse.app",
+  "host": "app.powerhouse.gr",
+  "name": "PowerHouse",
+  "launcherName": "PowerHouse",
+  "display": "standalone",
+  "themeColor": "#0B0A0C",
+  "themeColorDark": "#0B0A0C",
+  "navigationColor": "#0B0A0C",
+  "navigationColorDark": "#0B0A0C",
+  "navigationDividerColor": "#0B0A0C",
+  "navigationDividerColorDark": "#0B0A0C",
+  "backgroundColor": "#0B0A0C",
+  "enableNotifications": false,
+  "startUrl": "/",
+  "iconUrl": "https://app.powerhouse.gr/icons/icon-512.png",
+  "maskableIconUrl": "https://app.powerhouse.gr/icons/icon-maskable-512.png",
+  "splashScreenFadeOutDuration": 300,
+  "signingKey": {
+    "path": "./android.keystore",
+    "alias": "upload"
+  },
+  "appVersionName": "1.0.0",
+  "appVersionCode": 1,
+  "shortcuts": [
+    {
+      "name": "Αθλητές",
+      "shortName": "Αθλητές",
+      "url": "https://app.powerhouse.gr/athletes",
+      "chosenIconUrl": "https://app.powerhouse.gr/icons/icon-192.png"
+    },
+    {
+      "name": "Πρόγραμμα",
+      "shortName": "Πρόγραμμα",
+      "url": "https://app.powerhouse.gr/calendar",
+      "chosenIconUrl": "https://app.powerhouse.gr/icons/icon-192.png"
+    }
+  ],
+  "generatorApp": "bubblewrap-cli",
+  "webManifestUrl": "https://app.powerhouse.gr/manifest.webmanifest",
+  "fallbackType": "customtabs",
+  "features": {},
+  "alphaDependencies": {
+    "enabled": false
+  },
+  "enableSiteSettingsShortcut": true,
+  "isChromeOSOnly": false,
+  "isMetaQuest": false,
+  "fullScopeUrl": "https://app.powerhouse.gr/",
+  "minSdkVersion": 21,
+  "orientation": "portrait",
+  "fingerprints": [],
+  "additionalTrustedOrigins": [],
+  "retainedBundles": [],
+  "protocolHandlers": [],
+  "fileHandlers": [],
+  "launchHandlerClientMode": "",
+  "displayOverride": [],
+  "appVersion": "1.0.0"
+}

@@ -407,6 +407,11 @@ export interface LastPerformance {
   meters: number | null
   date: LocalDate
   authorName: string | null
+  /**
+   * The heaviest kilos of that workout, and how many workouts in a row (ending with it) peaked at
+   * exactly those kilos on this exercise and tool. Absent when no set carried kilos.
+   */
+  sameLoad?: { kg: number; workouts: number }
 }
 
 /** Everything the Briefing Card needs above the fold. */

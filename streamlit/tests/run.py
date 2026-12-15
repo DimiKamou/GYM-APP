@@ -2165,8 +2165,9 @@ def test_the_log_opens_with_the_last_three_workouts() -> None:
     check("the section names how many, always on screen",
           "**Οι 3 τελευταίες προπονήσεις**" in lines, str(lines[:6]))
     check("each workout is a small box that pops up",
-          # Three workouts, and «+ Αθλητής» above the log.
-          len(at.get("popover")) == 4,
+          # Three workouts, «+ Αθλητής» and «📅 Άλλη μέρα» above the log; an
+          # empty workout has nothing to save «📋 Ως πρόγραμμα».
+          len(at.get("popover")) == 5,
           str(len(at.get("popover"))))
 
     headings = [line for line in lines if line.startswith("**") and " · " in line]
@@ -2926,6 +2927,77 @@ def test_an_empty_workout_offers_the_next_day_of_the_programme() -> None:
     check("the next workout offers day 2", programs.next_step(state.GYM, state.STORE["athletes"][0]["id"], row) == 1)
 
 
+def test_a_programme_day_starts_the_workout_from_programmes() -> None:
+    """«▶ Προπόνηση»: a day of the programme straight into its athlete's workout, no trip through Αθλητές."""
+    state.reset()
+    program, _item, assignment = _seed_programme()
+    from lib import programs
+
+    days = programs.program_by_id(state.GYM, program)["days"]
+    before = len(state.rows("sessions"))
+    at = open_screen(PROGRAMS_DRIVER, **{"programs_open": program})
+    body = "\n".join(_lines(at))
+    check("the day the order expects next says so", "Ημέρα 1 · Στήθος** — η επόμενη" in body, body[:700])
+    press(at, f"prog_start_{days[1]['id']}")
+    made = state.rows("sessions")
+    check("one workout, for the programme's athlete", len(made) == before + 1
+          and made[-1]["athlete_id"] == state.STORE["athletes"][0]["id"], str(made[-1:]))
+    session = made[-1]
+    blocks = state.rows("blocks", session_id=session["id"])
+    check("filled with that day's exercises", len(blocks) == 1
+          and blocks[0].get("program_item_id") == days[1]["items"][0]["id"], str(blocks))
+    check("titled and counted as that step of the order",
+          session.get("title") == "Ημέρα 2 · Πλάτη" and session.get("athlete_program_id") == assignment
+          and session.get("program_step") == 1, str(session))
+    check("and handed to the log screen", at.session_state["session_id"] == str(session["id"])
+          and at.session_state["athlete"]["id"] == session["athlete_id"])
+
+    programs.forget()
+    press(at, f"prog_start_{days[0]['id']}")
+    check("a second day the same day goes into today's open workout, not a second one",
+          len(state.rows("sessions")) == before + 1
+          and len(state.rows("blocks", session_id=session["id"])) == 2, str(state.rows("sessions")[-2:]))
+
+
+def test_the_workout_is_saved_as_the_athletes_programme() -> None:
+    """«📋 Ως πρόγραμμα»: the workout in front of the owner becomes a programme day, without leaving it."""
+    state.reset()
+    state.STORE["sets"].append(dict(state.STORE["sets"][0], id="s-2", position=1, load_kg="70.00", reps=10))
+    state.STORE["sets"].append(dict(state.STORE["sets"][0], id="s-3", position=2, load_kg="80.00", reps=8))
+    athlete = state.STORE["athletes"][0]["id"]
+    at = open_log()
+    press(at, f"log_prog_save_go_{state.SESSION}")
+    check("a new programme needs a name", not state.rows("programs") and "Γράψε όνομα" in texts(at), texts(at)[:300])
+    at.text_input(key=f"log_prog_save_name_{state.SESSION}").set_value("Όγκος")
+    press(at, f"log_prog_save_go_{state.SESSION}")
+    made = state.rows("programs")
+    check("a programme for this athlete", len(made) == 1 and made[0]["athlete_id"] == athlete, str(made))
+    days = state.rows("program_days", program_id=made[0]["id"]) if made else []
+    items = state.rows("program_items", day_id=days[0]["id"]) if days else []
+    check("with one day holding the workout: 3 sets, the best one as the target",
+          len(days) == 1 and len(items) == 1 and items[0]["exercise_id"] == "e-bar" and items[0]["sets"] == 3
+          and items[0]["reps"] == 8 and str(items[0]["load_kg"]).startswith("80"), str(items))
+    live = state.rows("athlete_programs", athlete_id=athlete)
+    check("and put in use, since he followed none", len(live) == 1 and live[0]["program_id"] == made[0]["id"],
+          str(live))
+    check("the coach is told where it went", "Ημέρα 1" in texts(at) and "Όγκος" in texts(at), texts(at)[:400])
+
+    at.selectbox(key=f"log_prog_save_target_{state.SESSION}").set_value(str(made[0]["id"])).run()
+    press(at, f"log_prog_save_go_{state.SESSION}")
+    days = state.rows("program_days", program_id=made[0]["id"])
+    check("again, into that programme: its Ημέρα 2, no second programme",
+          len(state.rows("programs")) == 1 and sorted(d["position"] for d in days) == [1, 2], str(days))
+    check("and Ημέρα 2 joins the plain order", state.rows("athlete_programs", athlete_id=athlete)[0]["sequence"]
+          == [1, 2], str(state.rows("athlete_programs")))
+
+
+def test_a_trainer_is_not_offered_save_as_programme() -> None:
+    state.reset()
+    at = open_log(**{db.ME_KEY: dict(state.STORE["memberships"][1]), db.ME_READ_AT_KEY: time.monotonic()})
+    check("no «📋 Ως πρόγραμμα» for a trainer — RLS would refuse the write",
+          not [b for b in at.button if str(b.key or "").startswith("log_prog_save_go_")])
+
+
 def test_the_order_wraps_round() -> None:
     from lib import programs
 
@@ -3230,6 +3302,184 @@ def test_two_athletes_train_at_once_each_on_their_own_sheet() -> None:
     check("and leaves the closed workout open, not finished",
           state.rows("sessions", id=state.SESSION)[0]["status"] == "active")
     check("one tab left: no strip", not [w for w in at.button_group if (w.key or "").startswith("log_tabs_")])
+
+    # Back to two, then finish one: the other athlete's workout comes up by itself.
+    at.selectbox(key="log_tab_add_pick").set_value(state.ATHLETE).run()
+    press(at, "log_tab_add_go")
+    first_again = at.session_state["session_id"]
+    press(at, "log_finish")
+    check("finishing one goes straight to the other athlete still training",
+          at.session_state["session_id"] == second and "Μαρία Παππά" in texts(at)
+          and "Σε εξέλιξη" in texts(at), texts(at)[:300])
+    check("and the finished one is finished",
+          state.rows("sessions", id=first_again)[0]["status"] == "finished")
+
+
+def test_last_time_says_how_many_workouts_at_the_same_kilos() -> None:
+    """«(3 προπονήσεις στα 80 kg)»: a stall, beside the number the coach is about to load."""
+    import streamlit as st
+
+    state.reset()
+    _past_workout("p1", "2026-08-10", [("e-bar", "barbell", [("75.00", 8, True)])])
+    _past_workout("p2", "2026-08-14", [("e-bar", "barbell", [("80.00", 6, True)])])
+    # Lighter work first and fewer reps: the heaviest kilos are still 80.
+    _past_workout("p3", "2026-08-18", [("e-bar", "barbell", [("60.00", 10, True), ("80.00", 8, True)])])
+    _past_workout("p4", "2026-08-22", [("e-bar", "barbell", [])])
+    _past_workout("p5", "2026-08-26", [("e-bar", "barbell", [("80.00", 7, True)])])
+    st.cache_data.clear()
+    body = texts(open_log())
+    check("three in a row at 80; the empty one neither counts nor breaks it",
+          "Τελευταία φορά: **80×7** · " in body and "\\(3 προπονήσεις στα 80 kg\\)" in body, body[:800])
+    check("three at the same kilos turns red", ":red-background[⚠ \\(3 προπονήσεις" in body, body[:800])
+    check("and the two workouts before it, each with its day and coach",
+          "Πριν: 60×10, 80×8 · " in body and "Πριν: 80×6 · " in body, body[:900])
+    check("three workouts, not four: the empty one is skipped, the fourth left out",
+          body.count("Πριν: ") == 2 and "75×8" not in body, body[:900])
+
+    state.reset()
+    _past_workout("p1", "2026-08-22", [("e-bar", "barbell", [("75.00", 8, True)])])
+    _past_workout("p2", "2026-08-26", [("e-bar", "barbell", [("80.00", 7, True)])])
+    st.cache_data.clear()
+    body = texts(open_log())
+    check("one workout at these kilos says nothing", "προπονήσεις στα" not in body, body[:800])
+
+    state.reset()
+    _past_workout("p1", "2026-08-22", [("e-bar", "barbell", [("80.00", 8, True)])])
+    _past_workout("p2", "2026-08-26", [("e-bar", "barbell", [("80.00", 7, True)])])
+    st.cache_data.clear()
+    body = texts(open_log())
+    check("two at the same kilos is said, not yet red",
+          "\\(2 προπονήσεις στα 80 kg\\)" in body and "red-background" not in body, body[:800])
+
+
+def test_back_to_all_athletes_leaves_the_sheet() -> None:
+    """«← Όλοι οι αθλητές» once read the athlete back out of the address and did nothing."""
+    state.reset()
+    at = open_athlete()
+    check("the sheet writes the athlete into the address", at.query_params.get("a") in ([state.ATHLETE], state.ATHLETE))
+    press(at, "athlete_back")
+    check("one tap shows the list", "athlete_back" not in [b.key for b in at.button]
+          and "a" not in dict(at.query_params), str(dict(at.query_params)))
+
+
+def test_the_workout_goes_on_another_day_from_the_top() -> None:
+    """«📅 Άλλη μέρα» under the name: a late log lands on the day it happened."""
+    import datetime
+
+    state.reset()
+    at = open_log()
+    at.date_input(key=f"log_day_{state.SESSION}").set_value(datetime.date(2026, 8, 27)).run()
+    press(at, f"log_day_go_{state.SESSION}")
+    row = state.rows("sessions", id=state.SESSION)[0]
+    moved = datetime.datetime.fromisoformat(str(row["started_at"]))
+    athens = moved.astimezone(datetime.timezone(datetime.timedelta(hours=3)))
+    check("moved to the day picked, same time of day", athens.date() == datetime.date(2026, 8, 27)
+          and athens.hour == 10, str(row["started_at"]))
+
+
+def test_a_crash_brings_back_every_open_workout_of_this_coach() -> None:
+    """Two athletes mid-session, the tablet dies: the next sign-in finds both, as tabs."""
+    import datetime
+
+    import streamlit as st
+
+    state.reset()
+    state.STORE["athletes"].append(
+        {"id": "a2", "gym_id": state.GYM, "full_name": "Μαρία Παππά", "plan_phase": None,
+         "plan_focus": None, "coach_membership_id": state.OWNER, "deleted_at": None})
+    now = datetime.datetime.now(datetime.timezone.utc)
+    for sid, aid, minutes in (("s1", state.ATHLETE, 40), ("s-m", "a2", 30)):
+        row = next((r for r in state.STORE["sessions"] if r["id"] == sid), None)
+        if row is None:
+            row = {"id": sid, "gym_id": state.GYM, "athlete_id": aid, "status": "active", "title": None,
+                   "notes": None, "local_date": now.date().isoformat(), "finished_at": None,
+                   "logged_by": state.OWNER, "credited_to": None, "created_at": state.NOW, "deleted_at": None}
+            state.STORE["sessions"].append(row)
+        row["started_at"] = (now - datetime.timedelta(minutes=minutes)).isoformat()
+    st.cache_data.clear()
+
+    roster = open_screen(ATHLETES_DRIVER, athlete=None)
+    check("Αθλητές offers to continue both", "Ανοιχτές προπονήσεις σου" in texts(roster)
+          and "Δημήτρης Καμουτσής" in texts(roster) and "Μαρία Παππά" in texts(roster), texts(roster)[:400])
+
+    at = open_log(athlete=None, session_id=None)
+    check("the log screen brings them back by itself, the newest on screen",
+          at.session_state["session_id"] == "s-m" and "Μαρία Παππά" in texts(at), texts(at)[:300])
+    tabs = [w for w in at.button_group if (w.key or "").startswith("log_tabs_")]
+    check("both as tabs", tabs and len(tabs[0].options) == 2, str([t.options for t in tabs]))
+    check("nothing new was started", len([r for r in state.STORE["sessions"] if r["status"] == "active"]) == 2)
+
+
+def test_a_new_exercise_stays_open_and_the_rest_fold() -> None:
+    """An old day loaded, then one more exercise: after its first set it stays the open one.
+
+    The screen used to guess «the first loaded exercise not done yet» on every run,
+    so the new exercise folded away after one set and the loaded one came back.
+    """
+    import streamlit as st
+
+    _fresh_workout_open()
+    _past_workout("old1", "2026-08-27", [
+        ("e-bar", "barbell", [("60.00", 12, True), ("65.00", 10, True), ("70.00", 8, True)]),
+    ])
+    st.cache_data.clear()
+    at = open_log()
+    pick = at.selectbox(key=f"log_load_pick_{state.SESSION}")
+    pick.set_value(next(i for i, label in enumerate(pick.options) if "27 Αυγ" in label)).run()
+    press(at, "log_load_go")
+    loaded = str(state.rows("blocks", session_id=state.SESSION)[0]["id"])
+    check("the loaded exercise is the open one", any((b.key or "").startswith(f"FormSubmitter:log_set_{loaded}-") for b in at.button), "")
+
+    _pick(at, "Incline Bench Press")
+    way_list(at).set_value("dumbbell").run()
+    press(at, "log_add")
+    new = [b for b in state.rows("blocks", session_id=state.SESSION) if str(b["id"]) != loaded][0]
+    nid = str(new["id"])
+    at.text_input(key=f"log_kg_{nid}").set_value("20").run()
+    at.number_input(key=f"log_reps_{nid}").set_value(10).run()
+    button(at, f"log_set_{nid}").click().run()
+    raise_on_exception(at)
+    check("the set went on the new exercise", len(state.rows("sets", block_id=nid)) == 1)
+    keys = [b.key for b in at.button]
+    check("and the new exercise is still the open one", f"log_done_{nid}" in keys, str(keys)[:400])
+    check("the loaded one is folded", f"log_done_{loaded}" not in keys, str(keys)[:400])
+
+    press(at, f"log_fold_{loaded}")
+    keys = [b.key for b in at.button]
+    check("opening another folds the one before", f"log_done_{nid}" not in keys, str(keys)[:400])
+
+
+def test_a_second_workout_the_same_day_asks_first() -> None:
+    """Two workouts of one day split its sets and the second reads the first as «Τελευταία φορά»."""
+    import datetime
+
+    import streamlit as st
+
+    state.reset()
+    from lib import gym as gym_lib
+
+    today = gym_lib.today(state.GYM)
+    state.rows("sessions", id=state.SESSION)[0]["local_date"] = today.isoformat()
+    # The fake re-derives local_date from started_at on every update, as the trigger does.
+    state.rows("sessions", id=state.SESSION)[0]["started_at"] = datetime.datetime.now(datetime.timezone.utc).isoformat()
+    state.rows("sessions", id=state.SESSION)[0]["status"] = "finished"
+    st.cache_data.clear()
+    before = len(state.STORE["sessions"])
+
+    at = open_athlete()
+    press(at, "athlete_new_session")
+    check("it asks instead of starting another", len(state.STORE["sessions"]) == before
+          and any(b.key == "athletes_same_day_continue" for b in at.button), texts(at)[:300])
+    press(at, "athletes_same_day_continue")
+    check("«Συνέχεια αυτής» reopens today's workout",
+          at.session_state["session_id"] == state.SESSION
+          and state.rows("sessions", id=state.SESSION)[0]["status"] == "active")
+
+    at = open_athlete()
+    press(at, "athlete_new_session")
+    press(at, "athletes_same_day_new")
+    check("«Νέα προπόνηση» there does start a new one", "session_id" not in at.session_state
+          or at.session_state["session_id"] != state.SESSION)
 
 
 def main() -> int:
