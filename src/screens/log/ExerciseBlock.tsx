@@ -2,7 +2,7 @@ import type { CSSProperties } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { useLastPerformance } from '@/data/hooks'
-import { blockEquipment } from '@/domain/analytics'
+import { blockEquipment, STALL_WORKOUTS } from '@/domain/analytics'
 import { formatLastPerformance, formatWeight, type Locale } from '@/domain/format'
 import { setsSummary } from '@/domain/recap'
 import type { Block, Equipment, Exercise, SetKind, Uuid, WorkoutSet } from '@/domain/types'
@@ -73,6 +73,14 @@ const nameButton: CSSProperties = {
   fontSize: 'var(--th-text-md)',
   fontWeight: 700,
   textAlign: 'left',
+}
+
+const stallStyle: CSSProperties = {
+  color: 'var(--th-danger)',
+  background: 'var(--th-danger-soft)',
+  borderRadius: 'var(--th-r-xs)',
+  padding: '0 4px',
+  fontWeight: 700,
 }
 
 const lastLine: CSSProperties = {
@@ -209,8 +217,18 @@ export function ExerciseBlock({
               {formatLastPerformance(last.data, locale)}
               {implement ? ` · ${t(`equipmentTypes.${implement}`)}` : ''}
               {last.data.sameLoad && last.data.sameLoad.workouts >= 2 ? (
-                <span data-testid="same-load" style={{ color: 'var(--th-brand)', fontWeight: 700 }}>
+                <span
+                  data-testid="same-load"
+                  data-stall={last.data.sameLoad.workouts >= STALL_WORKOUTS ? 'true' : undefined}
+                  style={
+                    // Long enough on the same bar to be a decision: red, seen before the bar is loaded.
+                    last.data.sameLoad.workouts >= STALL_WORKOUTS
+                      ? { ...stallStyle }
+                      : { color: 'var(--th-brand)', fontWeight: 700 }
+                  }
+                >
                   {' '}
+                  {last.data.sameLoad.workouts >= STALL_WORKOUTS ? '⚠ ' : ''}
                   {t('log.sameLoad', {
                     count: last.data.sameLoad.workouts,
                     kg: formatWeight(last.data.sameLoad.kg, locale, { unit: true }),
@@ -223,6 +241,12 @@ export function ExerciseBlock({
           <span>{t('log.firstTime')}</span>
         )}
       </p>
+      {(last.data?.previous ?? []).map((before, i) => (
+        <p key={`${before.date}-${i}`} data-testid="previous" style={lastLine}>
+          <span style={{ fontWeight: 700, color: 'var(--th-faint)' }}>{t('log.before')}</span>
+          <span className="num" style={{ color: 'var(--th-ink)' }}>{formatLastPerformance(before, locale)}</span>
+        </p>
+      ))}
 
       {lastDay ? (
         <p className="num" style={{ ...lastLine, color: 'var(--th-ink)', fontWeight: 700 }}>

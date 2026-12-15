@@ -28,8 +28,9 @@ import {
   type SharePeriod,
   type WriteState,
 } from '@/data/repo/types'
-import { nextProgramStep } from '@/domain/recap'
-import type { AthleteProgram, AthleteShare, ProgramItem, Uuid } from '@/domain/types'
+import { newId } from '@/data/ids'
+import { itemsFromWorkout, nextProgramStep, stepForDay } from '@/domain/recap'
+import type { AthleteProgram, AthleteShare, LocalDate, ProgramItem, SessionTree, Uuid } from '@/domain/types'
 
 const NONE: SchemaCaps = { blockGroups: false, programs: false, sharePeriods: false }
 
@@ -157,6 +158,119 @@ export function useProgramWrite(): UseMutationResult<WriteState, Error, ProgramA
     },
     onSettled: () => {
       void client.invalidateQueries({ queryKey: keys.programs(gymId) })
+    },
+  })
+}
+
+// ---- a programme day straight into a workout, and a workout back into a programme ----
+
+export interface StartDayVars {
+  program: ProgramTree
+  day: ProgramDayTree
+  /** The gym's today, for "today's open workout". */
+  today: LocalDate
+  /** «Ημέρα 2 · Πόδια», for a workout that has no title yet. */
+  title: string
+}
+
+/**
+ * A programme day into its athlete's workout, without the trip through the athlete's sheet.
+ *
+ * Today's open workout of that athlete is filled rather than a second one started: two workouts
+ * of one day split the day's sets in two. When this is the programme the athlete follows, the
+ * workout counts as that day's step of the order, so the next one offers the day after.
+ * Resolves to the workout's id. `_start_from_day` in streamlit/views/programs.py is the
+ * same rule.
+ */
+export function useStartProgramDay(): UseMutationResult<Uuid, Error, StartDayVars> {
+  const gymId = useGymId()
+  const repo = useRepo()
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: async ({ program, day, today, title }: StartDayVars): Promise<Uuid> => {
+      const athleteId = program.athleteId
+      if (!athleteId) throw new Error('no athlete')
+      const store = programStoreOf(repo)
+      const sessions = await repo.listAthleteSessions(gymId, athleteId)
+      const open = sessions
+        .filter((s) => s.deletedAt === null && s.status === 'active' && s.localDate === today)
+        .sort((a, b) => (a.startedAt < b.startedAt ? 1 : -1))[0]
+      let sessionId = open?.id
+      if (!sessionId) {
+        sessionId = newId()
+        await repo.createSession(gymId, { id: sessionId, athleteId, title: null })
+      }
+      const tree = await repo.getSessionTree(gymId, sessionId)
+      const start = Math.max(-1, ...(tree?.blocks ?? []).map((b) => b.position)) + 1
+      for (const [offset, item] of day.items.entries()) {
+        await repo.addBlock(gymId, sessionId, newId(), item.exerciseId, start + offset, {
+          equipment: item.equipment,
+          muscleGroupId: item.muscleGroupId,
+          programItemId: item.id,
+        })
+      }
+      const assignment = store ? await store.assignment(gymId, athleteId) : null
+      let step: number | null = null
+      if (store && assignment && assignment.programId === program.id) {
+        const last = await store.lastStep(gymId, athleteId, assignment.id)
+        step = stepForDay(assignment.sequence, nextProgramStep(assignment.sequence, last), day.position)
+      }
+      await repo.updateSession(gymId, sessionId, {
+        ...(tree?.title ? {} : { title }),
+        ...(assignment && step !== null ? { athleteProgramId: assignment.id, programStep: step } : {}),
+      })
+      return sessionId
+    },
+    onSettled(_id, _error, vars) {
+      const athleteId = vars.program.athleteId ?? 'none'
+      void client.invalidateQueries({ queryKey: keys.athleteSessions(gymId, athleteId) })
+      void client.invalidateQueries({ queryKey: keys.briefing(gymId, athleteId) })
+      void client.invalidateQueries({ queryKey: keys.assignment(gymId, athleteId) })
+    },
+  })
+}
+
+export interface SaveWorkoutVars {
+  athleteId: Uuid
+  tree: SessionTree
+  /** null: a new programme with this name. */
+  programId: Uuid | null
+  name: string
+}
+
+/**
+ * «Ως πρόγραμμα»: the workout in front of the owner becomes a new day — of a new programme for
+ * the athlete (put in use when they follow none), or the next day of one of theirs. Resolves to
+ * the programme and the new day's position.
+ */
+export function useSaveWorkoutAsProgram(): UseMutationResult<{ programId: Uuid; position: number }, Error, SaveWorkoutVars> {
+  const gymId = useGymId()
+  const repo = useRepo()
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: async ({ athleteId, tree, programId, name }: SaveWorkoutVars) => {
+      const store = programStoreOf(repo)
+      if (!store) throw new Error('no programmes')
+      let id = programId
+      if (id === null) {
+        // Created with an empty Ημέρα 1 — that is the day this workout fills.
+        id = await store.createForAthlete(gymId, athleteId, name.trim())
+      } else {
+        const program = (await store.list(gymId)).find((p) => p.id === id)
+        if (!program) throw new Error('no programme')
+        if ((await store.addDay(gymId, program)) === 'failed') throw new Error('day not written')
+      }
+      const program = (await store.list(gymId)).find((p) => p.id === id)
+      const day = program?.days.reduce<ProgramDayTree | null>((a, d) => (a === null || d.position > a.position ? d : a), null)
+      if (!program || !day) throw new Error('no day')
+      for (const item of itemsFromWorkout(tree.blocks)) {
+        if ((await store.addItem(gymId, day, item)) === 'failed') throw new Error('item not written')
+      }
+      return { programId: id, position: day.position }
+    },
+    onSettled(_result, _error, vars) {
+      void client.invalidateQueries({ queryKey: keys.programs(gymId) })
+      void client.invalidateQueries({ queryKey: keys.assignment(gymId, vars.athleteId) })
     },
   })
 }

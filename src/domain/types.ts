@@ -412,6 +412,12 @@ export interface LastPerformance {
    * exactly those kilos on this exercise and tool. Absent when no set carried kilos.
    */
   sameLoad?: { kg: number; workouts: number }
+  /**
+   * The workouts before this one on the same exercise and tool, newest first, at most
+   * PREVIOUS_SHOWN of them: three in a row tell a stall from a climb. Each is its top set with
+   * its own day and author, never a bare number.
+   */
+  previous?: Array<Omit<LastPerformance, 'sameLoad' | 'previous'>>
 }
 
 /** Everything the Briefing Card needs above the fold. */

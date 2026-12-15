@@ -15,6 +15,7 @@ import { newId } from '@/data/ids'
 import type { Uuid } from '@/domain/types'
 import { i18n } from '@/i18n'
 import { LogScreen } from '@/screens/LogScreen'
+import { ProgramsScreen } from '@/screens/ProgramsScreen'
 
 /**
  * The Streamlit features ported to the React log (#26–#34), against the local repository:
@@ -87,6 +88,10 @@ afterEach(() => {
 })
 
 function renderLog(sessionId: Uuid): HTMLDivElement {
+  return renderAt(`/log/${sessionId}`)
+}
+
+function renderAt(path: string): HTMLDivElement {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   const host = document.createElement('div')
   document.body.appendChild(host)
@@ -97,9 +102,10 @@ function renderLog(sessionId: Uuid): HTMLDivElement {
         <QueryClientProvider client={client}>
           <AuthContext.Provider value={auth}>
             <RepoProvider repo={repo}>
-              <MemoryRouter initialEntries={[`/log/${sessionId}`]}>
+              <MemoryRouter initialEntries={[path]}>
                 <Routes>
                   <Route path="/log/:sessionId" element={<LogScreen />} />
+                  <Route path="/programs" element={<ProgramsScreen />} />
                 </Routes>
               </MemoryRouter>
             </RepoProvider>
@@ -135,6 +141,14 @@ async function click(el: Element | null | undefined): Promise<void> {
     el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
   })
   await settle()
+}
+
+function typeInto(input: HTMLInputElement, value: string): void {
+  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+  act(() => {
+    setter?.call(input, value)
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
 }
 
 async function newSession(): Promise<Uuid> {
@@ -277,7 +291,76 @@ describe('last time', () => {
     await repo.addBlock(GYM, sessionId, newId(), bench.id, 0)
     const host = renderLog(sessionId)
     await settle()
-    expect(textOf(host.querySelector('[data-testid="same-load"]'))).toBe('(3 προπονήσεις στα 72,5 kg)')
+    const stall = host.querySelector('[data-testid="same-load"]')
+    expect(textOf(stall)).toBe('⚠ (3 προπονήσεις στα 72,5 kg)')
+    expect(stall?.getAttribute('data-stall')).toBe('true')
+    // The two workouts before the last one, each with its day and coach.
+    const previous = host.querySelectorAll('[data-testid="previous"]')
+    expect(previous).toHaveLength(2)
+    expect(textOf(previous[0])).toMatch(/^Πριν72,5×6 · /)
+  })
+})
+
+describe('programmes and workouts, both ways', () => {
+  it('starts a programme day as the athlete’s workout from Προγράμματα', async () => {
+    const store = programStoreOf(repo)
+    if (!store) throw new Error('local repo has no programmes')
+    const [first, second] = await repo.listExercises(GYM)
+    const before = new Set((await repo.listAthleteSessions(GYM, NIKOS)).map((x) => x.id))
+    await store.createForAthlete(GYM, NIKOS, 'Πρόγραμμα Α')
+    let program = (await store.list(GYM)).find((p) => p.name === 'Πρόγραμμα Α')
+    if (!program) throw new Error('no programme')
+    await store.addItem(GYM, program.days[0], { exerciseId: first.id, sets: 3, reps: 12, loadKg: 60 })
+    await store.addDay(GYM, program, 'Πλάτη')
+    program = (await store.list(GYM)).find((p) => p.name === 'Πρόγραμμα Α')
+    if (!program) throw new Error('no programme')
+    await store.addItem(GYM, program.days[1], { exerciseId: second.id, sets: 4, reps: 8 })
+
+    const host = renderAt('/programs')
+    await settle()
+    await click(buttonWithText(host, 'Προπόνηση: Ημέρα 2 · Πλάτη'))
+    await settle()
+
+    const made = (await repo.listAthleteSessions(GYM, NIKOS)).filter((x) => !before.has(x.id))
+    expect(made).toHaveLength(1)
+    const tree = await repo.getSessionTree(GYM, made[0].id)
+    expect(tree?.blocks.map((b) => b.exerciseId)).toEqual([second.id])
+    expect(tree?.blocks[0].programItemId).toBeTruthy()
+    expect(tree?.title).toBe('Ημέρα 2 · Πλάτη')
+    // Day 2 of a 1-2 order: step 1, so the next workout offers day 1.
+    expect(tree?.programStep).toBe(1)
+    // And it opened on the log.
+    expect(textOf(host)).toContain(i18n.t('log.finish'))
+  })
+
+  it('saves the workout in front of the owner as the athlete’s programme', async () => {
+    const store = programStoreOf(repo)
+    if (!store) throw new Error('local repo has no programmes')
+    const bench = (await repo.listExercises(GYM)).find((e) => e.nameEn === 'Bench Press')
+    if (!bench) throw new Error('no bench in the seed')
+    const sessionId = await newSession()
+    const blockId = newId()
+    await repo.addBlock(GYM, sessionId, blockId, bench.id, 0)
+    for (const [position, [kg, reps]] of [[70, 10], [80, 8], [80, 8]].entries()) {
+      await repo.addSet(GYM, { id: newId(), blockId, kind: 'weight_reps', position, loadKg: kg, reps })
+    }
+    const count = (await store.list(GYM)).length
+
+    const host = renderLog(sessionId)
+    await settle()
+    await click(buttonWithText(host, 'Ως πρόγραμμα'))
+    const sheet = document.querySelector('.th-sheet') as HTMLElement
+    typeInto(sheet.querySelector('input') as HTMLInputElement, 'Όγκος')
+    await click(buttonWithText(sheet, 'Ως πρόγραμμα'))
+    await settle()
+
+    const all = await store.list(GYM)
+    expect(all).toHaveLength(count + 1)
+    const made = all.find((p) => p.name === 'Όγκος')
+    expect(made?.athleteId).toBe(NIKOS)
+    expect(made?.days).toHaveLength(1)
+    const [item] = made?.days[0].items ?? []
+    expect([item?.exerciseId, item?.sets, item?.reps, item?.loadKg]).toEqual([bench.id, 3, 8, 80])
   })
 })
 

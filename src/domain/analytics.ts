@@ -727,6 +727,28 @@ function setsOfMatchingBlocks(index: Index, sessionId: Uuid, keep: (block: Block
     .flatMap((block) => setsOfBlock(index, block.id))
 }
 
+/** «Τελευταία φορά» plus this many workouts before it. */
+export const PREVIOUS_SHOWN = 2
+/** From this many workouts in a row at the same kilos the stall is shown in red. */
+export const STALL_WORKOUTS = 3
+
+/** The kind most of these sets carry; what a block is measured in. */
+export function dominantSetKind(sets: readonly WorkoutSet[]): SetKind {
+  return dominantKind(sets)
+}
+
+/** The best set of `kind` among these: the number a coach reads as the day's result. */
+export function topSetOf(sets: readonly WorkoutSet[], kind: SetKind): WorkoutSet {
+  return topOf(sets, kind)
+}
+
+function topOf(sets: readonly WorkoutSet[], kind: SetKind): WorkoutSet {
+  const ofKind = sets.filter((set) => set.kind === kind)
+  let top = ofKind[0]
+  for (const set of ofKind) if (isBetter(set, top, kind)) top = set
+  return top
+}
+
 export function lastPerformance(
   data: AnalyticsData,
   athleteId: Uuid,
@@ -758,8 +780,7 @@ export function lastPerformance(
 
     const kind = dominantKind(sets)
     const ofKind = sets.filter((set) => set.kind === kind)
-    let top = ofKind[0]
-    for (const set of ofKind) if (isBetter(set, top, kind)) top = set
+    const top = topOf(sets, kind)
 
     // A stall is read off the heaviest kilos of each workout, not its best estimate: "three
     // workouts at 80" is what the coach means, whatever the reps did.
@@ -778,7 +799,26 @@ export function lastPerformance(
       }
     }
 
+    const previous: NonNullable<LastPerformance['previous']> = []
+    for (let j = i - 1; j >= 0 && previous.length < PREVIOUS_SHOWN; j--) {
+      const earlier = setsIn(candidates[j])
+      // Opened and left empty: not a workout of this exercise.
+      if (earlier.length === 0) continue
+      const earlierKind = dominantKind(earlier)
+      const best = topOf(earlier, earlierKind)
+      previous.push({
+        kind: earlierKind,
+        loadKg: best.loadKg,
+        reps: best.reps,
+        seconds: best.seconds,
+        meters: best.meters,
+        date: candidates[j].localDate,
+        authorName: index.nameByMembership.get(sessionAuthorId(candidates[j])) ?? null,
+      })
+    }
+
     return {
+      previous,
       kind,
       loadKg: top.loadKg,
       reps: top.reps,
