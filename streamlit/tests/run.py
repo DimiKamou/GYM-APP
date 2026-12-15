@@ -2926,6 +2926,38 @@ def test_an_empty_workout_offers_the_next_day_of_the_programme() -> None:
     check("the next workout offers day 2", programs.next_step(state.GYM, state.STORE["athletes"][0]["id"], row) == 1)
 
 
+def test_a_programme_day_starts_the_workout_from_programmes() -> None:
+    """«▶ Προπόνηση»: a day of the programme straight into its athlete's workout, no trip through Αθλητές."""
+    state.reset()
+    program, _item, assignment = _seed_programme()
+    from lib import programs
+
+    days = programs.program_by_id(state.GYM, program)["days"]
+    before = len(state.rows("sessions"))
+    at = open_screen(PROGRAMS_DRIVER, **{"programs_open": program})
+    body = "\n".join(_lines(at))
+    check("the day the order expects next says so", "Ημέρα 1 · Στήθος** — η επόμενη" in body, body[:700])
+    press(at, f"prog_start_{days[1]['id']}")
+    made = state.rows("sessions")
+    check("one workout, for the programme's athlete", len(made) == before + 1
+          and made[-1]["athlete_id"] == state.STORE["athletes"][0]["id"], str(made[-1:]))
+    session = made[-1]
+    blocks = state.rows("blocks", session_id=session["id"])
+    check("filled with that day's exercises", len(blocks) == 1
+          and blocks[0].get("program_item_id") == days[1]["items"][0]["id"], str(blocks))
+    check("titled and counted as that step of the order",
+          session.get("title") == "Ημέρα 2 · Πλάτη" and session.get("athlete_program_id") == assignment
+          and session.get("program_step") == 1, str(session))
+    check("and handed to the log screen", at.session_state["session_id"] == str(session["id"])
+          and at.session_state["athlete"]["id"] == session["athlete_id"])
+
+    programs.forget()
+    press(at, f"prog_start_{days[0]['id']}")
+    check("a second day the same day goes into today's open workout, not a second one",
+          len(state.rows("sessions")) == before + 1
+          and len(state.rows("blocks", session_id=session["id"])) == 2, str(state.rows("sessions")[-2:]))
+
+
 def test_the_order_wraps_round() -> None:
     from lib import programs
 
@@ -3258,6 +3290,11 @@ def test_last_time_says_how_many_workouts_at_the_same_kilos() -> None:
     body = texts(open_log())
     check("three in a row at 80; the empty one neither counts nor breaks it",
           "Τελευταία φορά: **80×7** · " in body and "\\(3 προπονήσεις στα 80 kg\\)" in body, body[:800])
+    check("three at the same kilos turns red", ":red-background[⚠ \\(3 προπονήσεις" in body, body[:800])
+    check("and the two workouts before it, each with its day and coach",
+          "Πριν: 60×10, 80×8 · " in body and "Πριν: 80×6 · " in body, body[:900])
+    check("three workouts, not four: the empty one is skipped, the fourth left out",
+          body.count("Πριν: ") == 2 and "75×8" not in body, body[:900])
 
     state.reset()
     _past_workout("p1", "2026-08-22", [("e-bar", "barbell", [("75.00", 8, True)])])
@@ -3265,6 +3302,14 @@ def test_last_time_says_how_many_workouts_at_the_same_kilos() -> None:
     st.cache_data.clear()
     body = texts(open_log())
     check("one workout at these kilos says nothing", "προπονήσεις στα" not in body, body[:800])
+
+    state.reset()
+    _past_workout("p1", "2026-08-22", [("e-bar", "barbell", [("80.00", 8, True)])])
+    _past_workout("p2", "2026-08-26", [("e-bar", "barbell", [("80.00", 7, True)])])
+    st.cache_data.clear()
+    body = texts(open_log())
+    check("two at the same kilos is said, not yet red",
+          "\\(2 προπονήσεις στα 80 kg\\)" in body and "red-background" not in body, body[:800])
 
 
 def test_back_to_all_athletes_leaves_the_sheet() -> None:

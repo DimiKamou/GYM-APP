@@ -386,7 +386,7 @@ def unassign(gym_id: str, assignment_id: str) -> None:
 def start_day(
     gym_id: str,
     session_id: str,
-    row: dict[str, Any],
+    row: dict[str, Any] | None,
     step: int,
     day: dict[str, Any],
     first_position: int = 0,
@@ -415,10 +415,16 @@ def start_day(
         payload.append(block)
     if payload:
         client.table("blocks").insert(payload).execute()
-    values: dict[str, Any] = {"athlete_program_id": row["id"], "program_step": step}
+    values: dict[str, Any] = {}
+    # `row` None: a programme the athlete is not following right now. Its day
+    # still fills the workout, but counts in no order — the order belongs to
+    # the assignment, and a step written against another one would move it.
+    if row:
+        values.update({"athlete_program_id": row["id"], "program_step": step})
     if title:
         values["title"] = title[:120]
-    client.table("sessions").update(values).eq("gym_id", gym_id).eq("id", session_id).execute()
+    if values:
+        client.table("sessions").update(values).eq("gym_id", gym_id).eq("id", session_id).execute()
     last_step.clear()
     return len(payload)
 

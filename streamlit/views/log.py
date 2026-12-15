@@ -52,6 +52,11 @@ from lib import open_workouts
 # who trains twice a week, and the alternative — no lookup at all — is the bare
 # number this app exists to prevent.
 _HISTORY_SESSIONS = 60
+# «Τελευταία φορά» plus this many before it: three workouts, enough to tell a
+# stall from a climb, few enough to stay above the set form.
+_PREVIOUS_SHOWN = 2
+# From this many workouts at the same kilos the parenthesis turns red.
+_STALL_WORKOUTS = 3
 
 # How far back «Από τις προηγούμενες προπονήσεις» looks. Short on purpose: it is
 # a shortcut to what this athlete is doing now, not a history — an exercise
@@ -445,33 +450,50 @@ def _last_performance(
                     result[key] = found
                     break
 
-    # «(3 προπονήσεις στα 80 kg)»: how many workouts in a row, ending with the
-    # answered one, peaked at the same kilos. sameLoad in lastPerformance()
-    # (src/domain/analytics.ts) counts the same way. One more read, for the
-    # older blocks of the exercises that carried kilos at all.
-    loaded = {
-        key: peak
-        for key, found in result.items()
-        if (peak := _heaviest_kg(found["sets"], found["kind"])) is not None
-    }
+    # Everything before the answered workout, for two things: «(3 προπονήσεις
+    # στα 80 kg)» — how many workouts in a row, ending with the answered one,
+    # peaked at the same kilos (sameLoad in lastPerformance(),
+    # src/domain/analytics.ts, counts the same way) — and the two workouts
+    # before it, so the coach reads three in a row and sees a stall or a climb
+    # without leaving the set form. One more read for all of it.
     earlier = {
-        key: [rank for rank in ranks_of[key] if rank > result[key]["rank"]] for key in loaded
+        key: [rank for rank in ranks_of[key] if rank > found["rank"]] for key, found in result.items()
     }
     wanted = [bid for key, ranks in earlier.items() for rank in ranks for bid in candidates[key][rank]]
     by_block = sets_of(wanted) if wanted else {}
-    for key, peak in loaded.items():
+    for key, found in result.items():
+        peak = _heaviest_kg(found["sets"], found["kind"])
         workouts = 1
+        counting = peak is not None
+        previous: list[dict[str, Any]] = []
         for rank in earlier[key]:
             rows = [row for bid in candidates[key][rank] for row in by_block.get(bid, [])]
             # A workout that opened the exercise and logged nothing neither
-            # extends the run nor breaks it.
+            # extends the run nor breaks it, and is no workout to show.
             if not rows:
                 continue
             kind = fmt.dominant_kind(rows)
-            if kind != result[key]["kind"] or _heaviest_kg(rows, kind) != peak:
+            if len(previous) < _PREVIOUS_SHOWN:
+                session = history[rank]
+                top = fmt.top_set(rows, kind)
+                if top is not None:
+                    previous.append({
+                        "set": top,
+                        "sets": rows,
+                        "kind": kind,
+                        "day": fmt.parse_local_date(session.get("local_date")),
+                        "author": session.get("credited_to") or session.get("logged_by"),
+                    })
+            if counting:
+                if kind != found["kind"] or _heaviest_kg(rows, kind) != peak:
+                    counting = False
+                else:
+                    workouts += 1
+            if not counting and len(previous) >= _PREVIOUS_SHOWN:
                 break
-            workouts += 1
-        result[key]["same_load"] = {"kg": peak, "workouts": workouts}
+        found["previous"] = previous
+        if peak is not None:
+            found["same_load"] = {"kg": peak, "workouts": workouts}
     return result
 
 
@@ -1334,7 +1356,15 @@ def _last_time_line(
     workouts = int(same.get("workouts") or 0)
     if workouts >= 2:
         # A stall the coach should see before loading the same bar again.
-        line += " " + fmt.md(f"({workouts} προπονήσεις στα {fmt.format_weight(same['kg'])} kg)")
+        stall = fmt.md(f"({workouts} προπονήσεις στα {fmt.format_weight(same['kg'])} kg)")
+        # Long enough on the same bar to be a decision, not a coincidence: red,
+        # so it is seen before the bar is loaded again.
+        line += f" :red-background[⚠ {stall}]" if workouts >= _STALL_WORKOUTS else " " + stall
+    for before in entry.get("previous") or []:
+        done = recap.sets_summary(before.get("sets") or []) or fmt.format_set(before["set"], before["kind"])
+        day = fmt.format_day(before["day"], today) if before.get("day") else fmt.EMPTY
+        # Two spaces and a newline: a Markdown line break, one workout a line.
+        line += f"  \nΠριν: {fmt.md(done)} · {fmt.md(day)} · {fmt.md(fmt.author_of(names, before.get('author')))}"
     return line
 
 

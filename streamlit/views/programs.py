@@ -16,7 +16,7 @@ from typing import Any
 
 import streamlit as st
 
-from lib import db, exercises, fmt, programs, ui
+from lib import db, exercises, fmt, nav, programs, ui
 
 _NOTICE = "programs_notice"
 _OPEN_KEY = "programs_open"
@@ -121,10 +121,12 @@ def _program(gym_id: str, program: dict[str, Any], owner: bool, catalogue: dict[
     title = str(program.get("name") or "")
     days = program.get("days") or []
     label = f"📋 {title} · {len(days)} μέρες"
+    following = _following_position(gym_id, program)
     with st.expander(label, expanded=st.session_state.get(_OPEN_KEY) == program_id):
         for day in days:
             day_id = str(day["id"])
-            st.markdown(f"**{fmt.md(programs.day_label(day))}**")
+            is_next = following is not None and fmt.integer(day.get("position")) == following
+            st.markdown(f"**{fmt.md(programs.day_label(day))}**" + (" — η επόμενη" if is_next else ""))
             for item in day.get("items") or []:
                 line = st.container(horizontal=True, vertical_alignment="center", wrap=False)
                 line.markdown(f"- {fmt.md(_item_line(item, catalogue, group_names))}", width="stretch")
@@ -136,6 +138,11 @@ def _program(gym_id: str, program: dict[str, Any], owner: bool, catalogue: dict[
                     st.rerun()
             if not day.get("items"):
                 st.caption("Καμία άσκηση ακόμα.")
+            elif program.get("athlete_id"):
+                who = athlete_names.get(str(program["athlete_id"]), "")
+                if st.button(f"▶ Προπόνηση {who}: {programs.day_label(day)}".replace(" :", ":"),
+                             key=f"prog_start_{day_id}"):
+                    _start_from_day(gym_id, program, day)
             if owner:
                 with st.popover("+ Άσκηση σε αυτή τη μέρα", key=f"prog_add_pop_{day_id}"):
                     _item_form(gym_id, day)
@@ -165,6 +172,82 @@ def _program(gym_id: str, program: dict[str, Any], owner: bool, catalogue: dict[
             programs.soft_delete(gym_id, "programs", program_id)
             ui.undoable(_NOTICE, f"Το «{title}» αφαιρέθηκε.", {"table": "programs", "id": program_id})
             st.rerun()
+
+
+def _following_position(gym_id: str, program: dict[str, Any]) -> int | None:
+    """The day the athlete's order expects next, when this is the programme they follow."""
+    athlete_id = str(program.get("athlete_id") or "")
+    if not athlete_id:
+        return None
+    try:
+        row = programs.assignment(gym_id, athlete_id)
+        if not row or str(row.get("program_id")) != str(program["id"]):
+            return None
+        order = programs.sequence_of(row)
+        return order[programs.next_step(gym_id, athlete_id, row)] if order else None
+    except Exception:
+        return None
+
+
+def _start_from_day(gym_id: str, program: dict[str, Any], day: dict[str, Any]) -> None:
+    """A programme day straight into its athlete's workout, without the trip through Αθλητές.
+
+    Today's open workout of that athlete is filled rather than a second one
+    started: two workouts of one day split the day's sets in two, and the gym
+    asked for exactly that never to happen by accident. The workout is titled
+    with the day — «Ημέρα 2 · Πόδια» — and, when this is the programme the
+    athlete follows, counts as that step of the order, so the next workout
+    offers the day after.
+    """
+    from views import athletes as athletes_view
+    from views import log
+
+    athlete_id = str(program.get("athlete_id") or "")
+    athlete = next((a for a in athletes_view._athletes(gym_id) if str(a.get("id")) == athlete_id), None)
+    if athlete is None:
+        ui.notice(_NOTICE, "error", "Ο αθλητής του προγράμματος δεν βρέθηκε.")
+        st.rerun()
+    position = fmt.integer(day.get("position"))
+    try:
+        row = programs.assignment(gym_id, athlete_id)
+        if row and str(row.get("program_id")) != str(program["id"]):
+            row = None
+        order = programs.sequence_of(row)
+        step = 0
+        if row and order and position in order:
+            following = programs.next_step(gym_id, athlete_id, row)
+            # The step the order expects when it names this day; else the
+            # day's first place in the order.
+            step = following if order[following] == position else order.index(position)
+        elif row:
+            # The day is not in the order at all: fill the workout, count nothing.
+            row = None
+
+        session = athletes_view._todays_session(gym_id, athlete_id)
+        if not session or str(session.get("status") or "") != "active":
+            session = log._open_session(gym_id, athlete_id)
+        if not session:
+            raise RuntimeError("η προπόνηση δεν ξεκίνησε")
+        session_id = str(session["id"])
+        existing = log._blocks(gym_id, session_id)
+        count = programs.start_day(
+            gym_id, session_id, row, step, day,
+            first_position=log._next_position(existing),
+            title="" if session.get("title") else programs.day_label(day),
+        )
+    except Exception as exc:
+        ui.notice(_NOTICE, "error", f"Η προπόνηση δεν ξεκίνησε: {exc}")
+        st.rerun()
+
+    log._clear_workout_caches(gym_id, session_id)
+    log._forget_recent(gym_id, athlete_id)
+    nav.open_workout(session_id, athlete)
+    ui.notice(log._NOTICE, "ok", f"{athlete.get('full_name') or ''}: {programs.day_label(day)} · "
+                                 f"{count} ασκήσεις" + (" στη σημερινή προπόνηση." if existing else "."))
+    page = (st.session_state.get("pages") or {}).get("log")
+    if page is None:
+        st.rerun()
+    st.switch_page(page)
 
 
 def render() -> None:
