@@ -37,6 +37,7 @@ venv/
 # Streamlit Community Cloud reads for the theme, and it has to stay tracked.
 .streamlit/secrets.toml
 streamlit/.streamlit/secrets.toml
+TrainHub-preview.html
 
 # The Play Store app (twa/). The upload keystore never enters the repository:
 # lose it to a leak and anyone can sign an update; back it up off the laptop.

@@ -22,6 +22,16 @@ exactly two axes:
 The full reasoning, milestones and open decisions live in the build plan:
 <https://claude.ai/code/artifact/481209c8-fed2-4ca7-b8c9-427f4d8164e5>
 
+## Try it on your computer
+
+```
+npm ci
+npm run preview:file
+```
+
+Writes `TrainHub-preview.html` at the repository root: one file, no server, no Supabase. Double-click
+it. Seeded with a demo gym; what you log is kept in the browser's IndexedDB for that file.
+
 ## Stack
 
 | | |
