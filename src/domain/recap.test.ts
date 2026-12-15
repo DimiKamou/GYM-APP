@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest'
 
 import { monthWeeks, shiftLocalDate, weekdayOf } from '@/domain/calendar'
 import {
+  itemsFromWorkout,
   nextProgramStep,
+  stepForDay,
   parseSequence,
   setsSummary,
   singleOf,
@@ -135,5 +137,25 @@ describe('the calendar', () => {
     expect(weeks[0][0]).toBe('2026-10-26')
     expect(weeks.every((w) => w.length === 7)).toBe(true)
     expect(weeks.flat()).toContain('2026-11-30')
+  })
+})
+
+describe('a programme day and a workout', () => {
+  it('counts a day as the step the order expects, else its first place, else none', () => {
+    expect(stepForDay([1, 2, 1, 3], 2, 1)).toBe(2)
+    expect(stepForDay([1, 2, 1, 3], 1, 3)).toBe(3)
+    expect(stepForDay([1, 2], 0, 4)).toBeNull()
+  })
+
+  it('reads a workout back as a prescription: sets done, best set as the target', () => {
+    const block = (id: string, position: number, sets: object[]) =>
+      ({ id, sessionId: 's', exerciseId: `ex-${id}`, position, note: null, equipment: 'barbell', sets }) as never
+    const set = (kg: number, reps: number) =>
+      ({ id: `${kg}-${reps}`, blockId: 'x', kind: 'weight_reps', position: 0, loadKg: kg, reps, seconds: null, meters: null })
+    const items = itemsFromWorkout([block('b', 1, []), block('a', 0, [set(70, 10), set(80, 8), set(80, 8)])])
+    expect(items.map((i) => [i.exerciseId, i.sets, i.reps, i.loadKg])).toEqual([
+      ['ex-a', 3, 8, 80],
+      ['ex-b', 3, null, null],
+    ])
   })
 })

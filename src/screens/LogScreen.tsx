@@ -51,6 +51,7 @@ import { RestBar } from '@/screens/log/RestBar'
 import { SessionHeader } from '@/screens/log/SessionHeader'
 import { FIELD_SEQUENCE, fieldKey, fieldValue, type SetField } from '@/screens/log/SetRow'
 import { LoadOldDaySheet, ProgramDayOffer, dayLabel } from '@/screens/log/StartFrom'
+import { SaveAsProgramSheet } from '@/screens/log/SaveAsProgram'
 import { useSessionMemo, type OldSet } from '@/screens/log/sessionMemo'
 import { RecentWorkouts } from '@/screens/history/HistoryViews'
 import { useHistory, workoutsBefore, type Workout } from '@/screens/history/workouts'
@@ -284,6 +285,7 @@ function LogScreenBody() {
   const [picker, setPicker] = useState<{ blockId: Uuid | null; supersetId?: Uuid; second?: boolean } | null>(null)
   const [measures, setMeasures] = useState<Record<Uuid, 'reps' | 'time'>>({})
   const [oldDayOpen, setOldDayOpen] = useState(false)
+  const [saveAsOpen, setSaveAsOpen] = useState(false)
   const [filling, setFilling] = useState(false)
   const [memo, updateMemo] = useSessionMemo(sessionId)
   const { gym } = useAuth()
@@ -961,7 +963,21 @@ function LogScreenBody() {
             </Button>
           ) : null}
         </div>
+        {membership?.role === 'owner' && caps.programs && session.blocks.length > 0 ? (
+          <Button variant="quiet" block icon="list" onClick={() => setSaveAsOpen(true)}>
+            {t('log.saveAsProgram')}
+          </Button>
+        ) : null}
       </Screen>
+
+      {membership?.role === 'owner' && caps.programs ? (
+        <SaveAsProgramSheet
+          open={saveAsOpen}
+          onClose={() => setSaveAsOpen(false)}
+          athleteId={session.athleteId}
+          session={session}
+        />
+      ) : null}
 
       {history ? (
         <LoadOldDaySheet

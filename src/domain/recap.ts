@@ -13,7 +13,7 @@
  * `format.ts` carries its units.
  */
 
-import { blockEquipment } from '@/domain/analytics'
+import { blockEquipment, dominantSetKind, topSetOf } from '@/domain/analytics'
 import { EMPTY, formatWeight, type Locale } from '@/domain/format'
 import type { Block, Equipment, Exercise, ProgramItem, Uuid, WorkoutSet } from '@/domain/types'
 
@@ -189,6 +189,66 @@ export function supersetPairs<T extends Pick<Block, 'supersetId' | 'deletedAt'>>
 export function nextProgramStep(sequence: readonly number[], lastStep: number | null): number {
   if (sequence.length === 0) return 0
   return lastStep === null ? 0 : (lastStep + 1) % sequence.length
+}
+
+/**
+ * Which step of the order a workout of day `position` counts as: the step the order expects
+ * next when it names that day, else the day's first place in the order; null when the order
+ * does not have the day at all (the workout is filled, and counts in no order).
+ */
+export function stepForDay(sequence: readonly number[], next: number, position: number): number | null {
+  if (sequence[next] === position) return next
+  const at = sequence.indexOf(position)
+  return at < 0 ? null : at
+}
+
+const MAX_PROGRAM_SETS = 20
+
+/** A programme item as the owner would write it: what was done, read back as a prescription. */
+export interface WorkoutAsItem {
+  exerciseId: Uuid
+  equipment: Equipment | null
+  muscleGroupId: Uuid | null
+  sets: number
+  reps: number | null
+  seconds: number | null
+  loadKg: number | null
+}
+
+/**
+ * A workout read back as a programme day: one item per exercise, in its order, prescribing as
+ * many sets as were logged and the best set's reps or seconds and kilos — «3×8 · 80 kg» from
+ * 70×10, 80×8, 80×8. An exercise with nothing logged goes in as «3 σετ», for the owner to fill.
+ * The same rule as `items_from_workout` in streamlit/lib/programs.py.
+ */
+export function itemsFromWorkout(blocks: ReadonlyArray<Block & { sets: readonly WorkoutSet[] }>): WorkoutAsItem[] {
+  // The tree holds live rows only: deleted ones never reach it.
+  return [...blocks]
+    .sort((a, b) => a.position - b.position || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+    .map((block) => {
+      const sets = block.sets
+      const item: WorkoutAsItem = {
+        exerciseId: block.exerciseId,
+        equipment: block.equipment ?? null,
+        muscleGroupId: block.muscleGroupId ?? null,
+        sets: 3,
+        reps: null,
+        seconds: null,
+        loadKg: null,
+      }
+      if (sets.length === 0) return item
+      const kind = dominantSetKind(sets)
+      const top = topSetOf(sets, kind)
+      const reps = top.reps !== null && top.reps >= 1 && top.reps <= 1000 ? Math.round(top.reps) : null
+      const seconds = top.seconds !== null && top.seconds >= 1 && top.seconds <= 86400 ? Math.round(top.seconds) : null
+      return {
+        ...item,
+        sets: Math.max(1, Math.min(MAX_PROGRAM_SETS, sets.filter((set) => set.kind === kind).length)),
+        reps,
+        seconds,
+        loadKg: top.loadKg !== null && top.loadKg > 0 ? Math.round(top.loadKg * 100) / 100 : null,
+      }
+    })
 }
 
 /** «1-2-3», «1 2 1 3», «1,2,3» → [1, 2, 3]. Throws a message naming what is wrong. */

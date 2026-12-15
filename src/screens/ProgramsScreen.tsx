@@ -3,7 +3,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 
 import { useAuth } from '@/auth/useAuth'
-import { useAthletes, useCapabilities, useExercises, usePrograms, useProgramWrite } from '@/data/hooks'
+import { useAthletes, useCapabilities, useExercises, usePrograms, useProgramWrite, useStartProgramDay } from '@/data/hooks'
 import type { ProgramDayTree, ProgramTree } from '@/data/repo/types'
 import { parseDecimal } from '@/domain/parseDecimal'
 import { targetText } from '@/domain/recap'
@@ -13,6 +13,7 @@ import { Button, Card, Chip, EmptyState, Field, Icon, Input, Screen, Segmented, 
 import { ExercisePicker, exerciseName } from '@/screens/log/ExercisePicker'
 import { dayLabel } from '@/screens/log/StartFrom'
 import { LibraryTabs } from '@/screens/library/LibraryTabs'
+import { todayIn } from '@/screens/calendar/WeekStrip'
 
 /**
  * Προγράμματα (013): the owner writes a programme FOR one athlete (#31) — numbered days, each a
@@ -50,8 +51,24 @@ function ProgramsBody() {
   const [params] = useSearchParams()
   const focus = params.get('athlete')
   const toast = useToast()
-  const { membership } = useAuth()
+  const { membership, gym } = useAuth()
   const isOwner = membership?.role === 'owner'
+  const startDay = useStartProgramDay()
+
+  // Any member may log for any athlete: the button is everyone's, the forms the owner's.
+  async function start(program: ProgramTree, day: ProgramDayTree): Promise<void> {
+    try {
+      const sessionId = await startDay.mutateAsync({
+        program,
+        day,
+        today: todayIn(gym?.timezone ?? ''),
+        title: dayLabel(t('programs.day'), day.position, day.name),
+      })
+      navigate(`/log/${sessionId}`)
+    } catch {
+      toast.show({ message: t('programs.startFailed'), tone: 'danger' })
+    }
+  }
   const caps = useCapabilities()
   const programs = usePrograms()
   const athletes = useAthletes()
@@ -156,6 +173,18 @@ function ProgramsBody() {
                       ) : null}
                     </div>
                     {day.items.length === 0 ? <p style={muted}>{t('programs.noItems')}</p> : null}
+                    {program.athleteId && day.items.length > 0 ? (
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        icon="dumbbell"
+                        loading={startDay.isPending && startDay.variables?.day.id === day.id}
+                        disabled={startDay.isPending}
+                        onClick={() => void start(program, day)}
+                      >
+                        {t('programs.startWorkout', { day: dayLabel(t('programs.day'), day.position, day.name) })}
+                      </Button>
+                    ) : null}
                     {day.items.map((item) => {
                       const exercise = exerciseById.get(item.exerciseId)
                       const text = [
