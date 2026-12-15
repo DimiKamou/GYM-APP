@@ -976,6 +976,61 @@ def _date_control(gym_id: str, session: dict[str, Any], day: date, today: date) 
             st.rerun()
 
 
+def _save_as_program(gym_id: str, athlete: dict[str, Any], session: dict[str, Any]) -> None:
+    """«📋 Ως πρόγραμμα»: this workout, as it stands, becomes a day of the athlete's programme.
+
+    For the owner only, like every programme form: RLS refuses a trainer's
+    write regardless (013's RESTRICTIVE policies), so showing them the button
+    would be showing them an error.
+    """
+    if not db.is_owner() or not programs.ready(gym_id):
+        return
+    session_id = str(session["id"])
+    athlete_id = str(athlete["id"])
+    try:
+        blocks = _blocks(gym_id, session_id)
+    except Exception:
+        return
+    if not blocks:
+        return
+    with st.popover("📋 Ως πρόγραμμα", key=f"log_prog_save_pop_{session_id}"):
+        try:
+            own = [p for p in programs.programs(gym_id) if str(p.get("athlete_id") or "") == athlete_id]
+        except Exception:
+            own = []
+        by_id = {str(p["id"]): p for p in own}
+        target = st.selectbox(
+            "Πού;",
+            options=[""] + list(by_id),
+            format_func=lambda pid: "Νέο πρόγραμμα" if not pid else
+            f"Νέα μέρα στο «{by_id[pid].get('name') or ''}» (Ημέρα {len(by_id[pid].get('days') or []) + 1})",
+            key=f"log_prog_save_target_{session_id}",
+        )
+        name = ""
+        if not target:
+            name = st.text_input("Όνομα προγράμματος", max_chars=120, key=f"log_prog_save_name_{session_id}",
+                                 placeholder=f"π.χ. {athlete.get('full_name') or ''} — Όγκος")
+        day_name = st.text_input("Όνομα μέρας (προαιρετικό)", max_chars=60,
+                                 value=str(session.get("title") or "")[:60] if not str(
+                                     session.get("title") or "").startswith("Ημέρα ") else "",
+                                 key=f"log_prog_save_day_{session_id}", placeholder="π.χ. Στήθος — Πλάτη")
+        st.caption("Κάθε άσκηση μπαίνει με τα σετ που έγιναν και το καλύτερο σετ ως στόχο.")
+        if st.button("Αποθήκευση ως πρόγραμμα", key=f"log_prog_save_go_{session_id}", type="primary"):
+            if not target and not (name or "").strip():
+                st.error("Γράψε όνομα προγράμματος.")
+                return
+            try:
+                items = programs.items_from_workout(blocks, _sets(gym_id, session_id))
+                program_id, label = programs.save_workout(
+                    gym_id, athlete_id, items, target or None, name or "", day_name or "")
+            except Exception as exc:
+                ui.notice(_NOTICE, "error", f"Το πρόγραμμα δεν γράφτηκε: {exc}")
+                st.rerun()
+            title = str((programs.program_by_id(gym_id, program_id) or {}).get("name") or name)
+            ui.notice(_NOTICE, "ok", f"Αποθηκεύτηκε: {label} στο «{title}» ({len(items)} {'άσκηση' if len(items) == 1 else 'ασκήσεις'}).")
+            st.rerun()
+
+
 def _finish_session(gym_id: str, session: dict[str, Any]) -> bool:
     """status -> finished. Returns False when the UPDATE reached no row.
 
@@ -3300,7 +3355,9 @@ def _workout(gym_id: str, athlete: dict[str, Any], session: dict[str, Any]) -> N
         )
         + "**"
     )
+    # Side by side they cut each other's labels to «📅 Άλλη μ…» on a phone.
     _date_control(gym_id, session, day or today, today)
+    _save_as_program(gym_id, athlete, session)
 
     try:
         blocks = _blocks(gym_id, session_id)

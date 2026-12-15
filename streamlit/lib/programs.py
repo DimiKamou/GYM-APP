@@ -445,3 +445,78 @@ def items_by_id(gym_id: str, ids: tuple[str, ...]) -> dict[str, dict[str, Any]]:
         or []
     )
     return {str(r["id"]): r for r in rows}
+
+
+def items_from_workout(
+    blocks: list[dict[str, Any]], sets: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """A workout read back as a programme day: one item per exercise, in its order.
+
+    Each item prescribes what was done: as many sets as were logged, and the
+    best set's reps or seconds and kilos — «3×8 · 80 kg» from 70×10, 80×8,
+    80×8. An exercise with nothing logged yet goes in as «3 σετ», for the owner
+    to fill. The tool is the block's own; a block that names none leaves it to
+    the exercise, as the block itself did.
+    """
+    by_block: dict[str, list[dict[str, Any]]] = {}
+    for row in sets:
+        by_block.setdefault(str(row.get("block_id")), []).append(row)
+    ordered = sorted(blocks, key=lambda b: (fmt.integer(b.get("position")) or 0, str(b.get("id"))))
+    out = []
+    for block in ordered:
+        rows = by_block.get(str(block["id"]), [])
+        item: dict[str, Any] = {
+            "exercise_id": block["exercise_id"],
+            "equipment": block.get("equipment") or None,
+            "muscle_group_id": block.get("muscle_group_id") or None,
+            "sets": 3,
+        }
+        if rows:
+            kind = fmt.dominant_kind(rows)
+            top = fmt.top_set(rows, kind) or {}
+            item["sets"] = max(1, min(MAX_SETS, sum(1 for r in rows if str(r.get("kind") or "") == kind)))
+            reps = fmt.integer(top.get("reps"))
+            seconds = fmt.integer(top.get("seconds"))
+            load = fmt.decimal(top.get("load_kg"))
+            item["reps"] = reps if reps and 1 <= reps <= 1000 else None
+            item["seconds"] = seconds if seconds and 1 <= seconds <= 86400 else None
+            item["load_kg"] = round(load, 2) if load and load > 0 else None
+        out.append(item)
+    return out
+
+
+def save_workout(
+    gym_id: str,
+    athlete_id: str,
+    items: list[dict[str, Any]],
+    program_id: str | None,
+    name: str = "",
+    day_name: str = "",
+) -> tuple[str, str]:
+    """A workout's exercises as a new day — of a new programme for this athlete, or the end
+    of one of theirs. Returns (programme id, «Ημέρα N · …»).
+
+    A new programme is put in use at once when the athlete follows none, the
+    way «Νέο πρόγραμμα» does; an existing one gains the day in its order by
+    _extend_default_order, as any added day does.
+    """
+    if program_id is None:
+        program_id = create_program(gym_id, (name.strip() or "Πρόγραμμα")[:120], athlete_id)
+    program = program_by_id(gym_id, program_id) or {"id": program_id, "athlete_id": athlete_id, "days": []}
+    day_id = add_day(gym_id, program, day_name[:60])
+    if not day_id:
+        raise RuntimeError("Η μέρα δεν γράφτηκε — μόνο ο ιδιοκτήτης γράφει προγράμματα.")
+    payload = []
+    for position, item in enumerate(items):
+        row = {k: v for k, v in item.items() if v not in (None, "")}
+        payload.append(dict(row, gym_id=gym_id, day_id=day_id, position=position))
+    if payload:
+        db.client().table("program_items").insert(payload).execute()
+    if not assignment(gym_id, athlete_id):
+        fresh = program_by_id(gym_id, program_id) or {"days": []}
+        positions = [fmt.integer(d.get("position")) or 0 for d in fresh.get("days", [])] or [1]
+        assign(gym_id, athlete_id, program_id, positions)
+    forget()
+    day = next((d for d in (program_by_id(gym_id, program_id) or {}).get("days", [])
+                if str(d.get("id")) == day_id), None)
+    return program_id, day_label(day)

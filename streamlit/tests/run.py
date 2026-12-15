@@ -2165,7 +2165,8 @@ def test_the_log_opens_with_the_last_three_workouts() -> None:
     check("the section names how many, always on screen",
           "**Οι 3 τελευταίες προπονήσεις**" in lines, str(lines[:6]))
     check("each workout is a small box that pops up",
-          # Three workouts, «+ Αθλητής» and «📅 Άλλη μέρα» above the log.
+          # Three workouts, «+ Αθλητής» and «📅 Άλλη μέρα» above the log; an
+          # empty workout has nothing to save «📋 Ως πρόγραμμα».
           len(at.get("popover")) == 5,
           str(len(at.get("popover"))))
 
@@ -2956,6 +2957,45 @@ def test_a_programme_day_starts_the_workout_from_programmes() -> None:
     check("a second day the same day goes into today's open workout, not a second one",
           len(state.rows("sessions")) == before + 1
           and len(state.rows("blocks", session_id=session["id"])) == 2, str(state.rows("sessions")[-2:]))
+
+
+def test_the_workout_is_saved_as_the_athletes_programme() -> None:
+    """«📋 Ως πρόγραμμα»: the workout in front of the owner becomes a programme day, without leaving it."""
+    state.reset()
+    state.STORE["sets"].append(dict(state.STORE["sets"][0], id="s-2", position=1, load_kg="70.00", reps=10))
+    state.STORE["sets"].append(dict(state.STORE["sets"][0], id="s-3", position=2, load_kg="80.00", reps=8))
+    athlete = state.STORE["athletes"][0]["id"]
+    at = open_log()
+    press(at, f"log_prog_save_go_{state.SESSION}")
+    check("a new programme needs a name", not state.rows("programs") and "Γράψε όνομα" in texts(at), texts(at)[:300])
+    at.text_input(key=f"log_prog_save_name_{state.SESSION}").set_value("Όγκος")
+    press(at, f"log_prog_save_go_{state.SESSION}")
+    made = state.rows("programs")
+    check("a programme for this athlete", len(made) == 1 and made[0]["athlete_id"] == athlete, str(made))
+    days = state.rows("program_days", program_id=made[0]["id"]) if made else []
+    items = state.rows("program_items", day_id=days[0]["id"]) if days else []
+    check("with one day holding the workout: 3 sets, the best one as the target",
+          len(days) == 1 and len(items) == 1 and items[0]["exercise_id"] == "e-bar" and items[0]["sets"] == 3
+          and items[0]["reps"] == 8 and str(items[0]["load_kg"]).startswith("80"), str(items))
+    live = state.rows("athlete_programs", athlete_id=athlete)
+    check("and put in use, since he followed none", len(live) == 1 and live[0]["program_id"] == made[0]["id"],
+          str(live))
+    check("the coach is told where it went", "Ημέρα 1" in texts(at) and "Όγκος" in texts(at), texts(at)[:400])
+
+    at.selectbox(key=f"log_prog_save_target_{state.SESSION}").set_value(str(made[0]["id"])).run()
+    press(at, f"log_prog_save_go_{state.SESSION}")
+    days = state.rows("program_days", program_id=made[0]["id"])
+    check("again, into that programme: its Ημέρα 2, no second programme",
+          len(state.rows("programs")) == 1 and sorted(d["position"] for d in days) == [1, 2], str(days))
+    check("and Ημέρα 2 joins the plain order", state.rows("athlete_programs", athlete_id=athlete)[0]["sequence"]
+          == [1, 2], str(state.rows("athlete_programs")))
+
+
+def test_a_trainer_is_not_offered_save_as_programme() -> None:
+    state.reset()
+    at = open_log(**{db.ME_KEY: dict(state.STORE["memberships"][1]), db.ME_READ_AT_KEY: time.monotonic()})
+    check("no «📋 Ως πρόγραμμα» for a trainer — RLS would refuse the write",
+          not [b for b in at.button if str(b.key or "").startswith("log_prog_save_go_")])
 
 
 def test_the_order_wraps_round() -> None:
