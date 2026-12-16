@@ -2998,6 +2998,28 @@ def test_a_trainer_is_not_offered_save_as_programme() -> None:
           not [b for b in at.button if str(b.key or "").startswith("log_prog_save_go_")])
 
 
+def test_the_athlete_sheet_keeps_his_programmes() -> None:
+    """A saved programme is on the athlete's own sheet, day by day, for every coach, one tap from a workout."""
+    state.reset()
+    program, _item, _assignment = _seed_programme()
+    from lib import programs
+
+    days = programs.program_by_id(state.GYM, program)["days"]
+    at = open_athlete(**{db.ME_KEY: dict(state.STORE["memberships"][1]), db.ME_READ_AT_KEY: time.monotonic()})
+    labels = [e.label for e in at.expander]
+    check("a trainer sees the programme on the sheet", any("Πρόγραμμα Α" in l and "σε χρήση" in l for l in labels),
+          str(labels))
+    body = "\n".join(_lines(at))
+    check("with its days and what each prescribes", "Ημέρα 1 · Στήθος** — η επόμενη" in body
+          and "3×12 · 60 kg" in body, body[:900])
+    before = len(state.rows("sessions"))
+    press(at, f"athlete_prog_start_{days[1]['id']}")
+    session = state.rows("sessions")[-1]
+    check("and a day starts as the workout from there",
+          len(state.rows("sessions")) == before + 1 and session.get("title") == "Ημέρα 2 · Πλάτη"
+          and at.session_state["session_id"] == str(session["id"]), str(session))
+
+
 def test_the_order_wraps_round() -> None:
     from lib import programs
 
