@@ -16,6 +16,8 @@ import type { Uuid } from '@/domain/types'
 import { i18n } from '@/i18n'
 import { LogScreen } from '@/screens/LogScreen'
 import { ProgramsScreen } from '@/screens/ProgramsScreen'
+import { ProgramCard } from '@/screens/athlete/ProgramCard'
+import type { Athlete } from '@/domain/types'
 
 /**
  * The Streamlit features ported to the React log (#26–#34), against the local repository:
@@ -91,6 +93,8 @@ function renderLog(sessionId: Uuid): HTMLDivElement {
   return renderAt(`/log/${sessionId}`)
 }
 
+let cardAthlete: Athlete | null = null
+
 function renderAt(path: string): HTMLDivElement {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   const host = document.createElement('div')
@@ -106,6 +110,7 @@ function renderAt(path: string): HTMLDivElement {
                 <Routes>
                   <Route path="/log/:sessionId" element={<LogScreen />} />
                   <Route path="/programs" element={<ProgramsScreen />} />
+                  <Route path="/athlete" element={cardAthlete ? <ProgramCard athlete={cardAthlete} /> : null} />
                 </Routes>
               </MemoryRouter>
             </RepoProvider>
@@ -331,6 +336,30 @@ describe('programmes and workouts, both ways', () => {
     expect(tree?.programStep).toBe(1)
     // And it opened on the log.
     expect(textOf(host)).toContain(i18n.t('log.finish'))
+  })
+
+  it('keeps the athlete’s programmes on their sheet, each day one tap from a workout', async () => {
+    const store = programStoreOf(repo)
+    if (!store) throw new Error('local repo has no programmes')
+    const [first] = await repo.listExercises(GYM)
+    await store.createForAthlete(GYM, NIKOS, 'Όγκος')
+    const program = (await store.list(GYM)).find((p) => p.name === 'Όγκος')
+    if (!program) throw new Error('no programme')
+    await store.addItem(GYM, program.days[0], { exerciseId: first.id, sets: 3, reps: 12, loadKg: 60 })
+    cardAthlete = await repo.getAthlete(GYM, NIKOS)
+    const before = new Set((await repo.listAthleteSessions(GYM, NIKOS)).map((x) => x.id))
+
+    const host = renderAt('/athlete')
+    await settle()
+    const card = Array.from(host.querySelectorAll('[data-testid="athlete-program"]')).find((c) => textOf(c).includes('Όγκος'))
+    expect(textOf(card)).toContain('σε χρήση')
+    expect(textOf(card)).toMatch(/Ημέρα 1 — η επόμενη/)
+    expect(textOf(card)).toMatch(/3×12 · 60\skg/)
+    await click(buttonWithText(card as HTMLElement, 'Προπόνηση: Ημέρα 1'))
+    await settle()
+    const made = (await repo.listAthleteSessions(GYM, NIKOS)).filter((x) => !before.has(x.id))
+    expect(made).toHaveLength(1)
+    expect((await repo.getSessionTree(GYM, made[0].id))?.blocks).toHaveLength(1)
   })
 
   it('saves the workout in front of the owner as the athlete’s programme', async () => {

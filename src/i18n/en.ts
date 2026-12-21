@@ -324,6 +324,8 @@ export const en: Translation = {
     new: 'New programme',
     nextDay: 'The next workout offers: {{day}}',
     noItems: 'No exercises yet.',
+    inUse: 'in use',
+    next: 'next',
     startWorkout: 'Workout: {{day}}',
     startFailed: 'The workout did not start. Try again.',
     noSuchDay: 'The programme has no Day {{day}}.',
