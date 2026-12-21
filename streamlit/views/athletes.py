@@ -435,6 +435,38 @@ def _last_session_section(
 _CALENDAR_KEY = "athlete_calendar"
 
 
+def _athlete_programs(gym_id: str, mine: list[dict[str, Any]], current: dict[str, Any] | None) -> None:
+    from views import log
+    from views import programs as programs_view
+
+    if not mine:
+        return
+    try:
+        catalogue = {str(e["id"]): e for e in log._catalogue(gym_id)}
+    except Exception:
+        catalogue = {}
+    for program in mine:
+        days = program.get("days") or []
+        in_use = current is not None and str(current["id"]) == str(program["id"])
+        label = f"📋 {program.get('name') or ''} · {len(days)} μέρες" + (" · σε χρήση" if in_use else "")
+        with st.expander(label):
+            following = programs_view._following_position(gym_id, program)
+            for day in days:
+                is_next = following is not None and fmt.integer(day.get("position")) == following
+                st.markdown(f"**{fmt.md(programs.day_label(day))}**" + (" — η επόμενη" if is_next else ""))
+                items = day.get("items") or []
+                if not items:
+                    st.caption("Καμία άσκηση ακόμα.")
+                    continue
+                st.markdown("\n".join(
+                    f"- {fmt.md(log._labelled(catalogue.get(str(i.get('exercise_id'))) or {}, str(i.get('equipment') or '')))}"
+                    f" · {fmt.md(programs.target_text(i))}"
+                    for i in items
+                ))
+                if st.button(f"▶ Προπόνηση: {programs.day_label(day)}", key=f"athlete_prog_start_{day['id']}"):
+                    programs_view._start_from_day(gym_id, program, day)
+
+
 def _program_section(gym_id: str, athlete: dict[str, Any]) -> None:
     """The athlete's own programme and what comes next; the owner makes and assigns it.
 
@@ -453,7 +485,7 @@ def _program_section(gym_id: str, athlete: dict[str, Any]) -> None:
     mine = [p for p in found if str(p.get("athlete_id") or "") == athlete_id]
     current = next((p for p in found if row and str(p["id"]) == str(row["program_id"])), None)
     owner = db.is_owner()
-    if not current and not owner:
+    if not current and not owner and not mine:
         return
 
     st.subheader("Πρόγραμμα")
@@ -466,10 +498,15 @@ def _program_section(gym_id: str, athlete: dict[str, Any]) -> None:
             st.caption(f"Επόμενη: {upcoming}")
     elif owner:
         st.caption("Δεν ακολουθεί πρόγραμμα.")
-    if not owner:
-        return
 
     from views import programs as programs_view
+
+    # Every programme of this athlete, kept on their sheet: the ones the owner
+    # wrote and the workouts saved «Ως πρόγραμμα». Read here, and any day starts
+    # as today's workout, for any coach — the forms stay in Προγράμματα.
+    _athlete_programs(gym_id, mine, current)
+    if not owner:
+        return
 
     with st.expander("Νέο πρόγραμμα για τον αθλητή"):
         try:
