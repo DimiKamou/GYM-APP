@@ -1979,13 +1979,14 @@ def _block_card(
     with st.container(border=True, key="log_active_card" if open_now else None):
         title_col, fold_col = st.columns([5, 1], vertical_alignment="center")
         title_col.markdown(f"{'### ' if open_now else '**'}{fmt.md(heading)}{'' if open_now else '**'}")
-        if fold_col.button(
+        # No help=: on a touch screen the tooltip stays after the tap, over the
+        # card above.
+        fold_col.button(
             "▾" if open_now else "▸",
             key=f"log_fold_{block_id}",
-            help="Δίπλωσε την άσκηση" if open_now else "Άνοιξε την άσκηση",
-        ):
-            _set_active(session_id, "" if open_now else block_id)
-            st.rerun()
+            on_click=_set_active,
+            args=(session_id, "" if open_now else block_id),
+        )
 
         if not open_now:
             return
@@ -2004,10 +2005,9 @@ def _block_card(
 
         if rows:
             _set_rows(gym_id, session_id, athlete_id, rows, kind, names, session_author)
-            if st.button("✓ Τέλος άσκησης", key=f"log_done_{block_id}"):
-                # On to the next exercise on the sheet, if there is one.
-                _set_active(session_id, following)
-                st.rerun()
+            # On to the next exercise on the sheet, if there is one.
+            st.button("✓ Τέλος άσκησης", key=f"log_done_{block_id}",
+                      on_click=_set_active, args=(session_id, following))
         else:
             st.caption(f"Κανένα σετ ακόμα · {_KIND_LABELS.get(kind, kind)}")
             if kind != "distance":
@@ -2496,9 +2496,8 @@ def _superset_card(
         title_col, fold_col = st.columns([5, 1], vertical_alignment="center")
         heading = "Super set · " + " + ".join(labels) + (f" · {rounds} γύροι" if rounds else "")
         title_col.markdown(f"{'### ' if open_now else '**'}{fmt.md(heading)}{'' if open_now else '**'}")
-        if fold_col.button("▾" if open_now else "▸", key=f"log_fold_{first_id}"):
-            _set_active(session_id, "" if open_now else first_id)
-            st.rerun()
+        fold_col.button("▾" if open_now else "▸", key=f"log_fold_{first_id}",
+                        on_click=_set_active, args=(session_id, "" if open_now else first_id))
         if not open_now:
             return
 
@@ -2511,9 +2510,9 @@ def _superset_card(
             _block_edit(gym_id, session_id, athlete_id, str(block["id"]), resolved[i], rows, kinds[i],
                         names, session_author, str(block.get("note") or ""), labels[i])
 
-        if any_sets and st.button("✓ Τέλος super set", key=f"log_done_{first_id}"):
-            _set_active(session_id, following)
-            st.rerun()
+        if any_sets:
+            st.button("✓ Τέλος super set", key=f"log_done_{first_id}",
+                      on_click=_set_active, args=(session_id, following))
 
         with st.form(f"log_ss_{first_id}", clear_on_submit=True):
             values: list[dict[str, Any]] = []
@@ -3456,62 +3455,70 @@ def _workout(gym_id: str, athlete: dict[str, Any], session: dict[str, Any]) -> N
         (b for b in blocks if planned(b) and len(by_block.get(str(b["id"]), [])) < planned(b)),
         blocks[-1] if blocks else None,
     )
-    # What the coach said wins over the guess: the exercise they just added,
-    # logged into or opened. The guess alone sent a coach who added an exercise
-    # to a loaded workout back to the loaded one after the new one's first set.
-    chosen = _active_choice(session_id)
-    by_id = {str(b["id"]): b for b in blocks}
-    if chosen == _NEWEST:
-        current = blocks[-1] if blocks else None
-        if current is not None:
-            _set_active(session_id, str(current["id"]))
-    elif chosen == "":
-        current = None
-    elif chosen in by_id:
-        current = by_id[chosen]
-    else:
-        current = guess
+    # A fragment: opening or folding an exercise redraws the cards and nothing
+    # else, once. As a full page run, twice per tap, the gym's tablet was left
+    # looking at an open card with nothing in it. Every write still ends in
+    # st.rerun(), which runs the whole page and refreshes what is closed over.
+    @st.fragment
+    def cards() -> None:
+        # What the coach said wins over the guess: the exercise they just added,
+        # logged into or opened. The guess alone sent a coach who added an exercise
+        # to a loaded workout back to the loaded one after the new one's first set.
+        chosen = _active_choice(session_id)
+        by_id = {str(b["id"]): b for b in blocks}
+        if chosen == _NEWEST:
+            current = blocks[-1] if blocks else None
+            if current is not None:
+                _set_active(session_id, str(current["id"]))
+        elif chosen == "":
+            current = None
+        elif chosen in by_id:
+            current = by_id[chosen]
+        else:
+            current = guess
 
-    pairs = block_columns.pairs(blocks)
-    # Each card's head, in order: where «Τέλος άσκησης» goes next.
-    heads: list[str] = []
-    for block in blocks:
-        pair_key = str(block.get("superset_id") or "")
-        head = str(pairs[pair_key][0]["id"]) if pair_key in pairs else str(block["id"])
-        if head not in heads:
-            heads.append(head)
-    following = {head: (heads[i + 1] if i + 1 < len(heads) else "") for i, head in enumerate(heads)}
+        pairs = block_columns.pairs(blocks)
+        # Each card's head, in order: where «Τέλος άσκησης» goes next.
+        heads: list[str] = []
+        for block in blocks:
+            pair_key = str(block.get("superset_id") or "")
+            head = str(pairs[pair_key][0]["id"]) if pair_key in pairs else str(block["id"])
+            if head not in heads:
+                heads.append(head)
+        following = {head: (heads[i + 1] if i + 1 < len(heads) else "") for i, head in enumerate(heads)}
 
-    drawn: set[str] = set()
-    for block in blocks:
-        exercise_id = str(block.get("exercise_id") or "")
-        pair_key = str(block.get("superset_id") or "")
-        if pair_key in pairs:
-            if pair_key in drawn:
+        drawn: set[str] = set()
+        for block in blocks:
+            exercise_id = str(block.get("exercise_id") or "")
+            pair_key = str(block.get("superset_id") or "")
+            if pair_key in pairs:
+                if pair_key in drawn:
+                    continue
+                drawn.add(pair_key)
+                pair = pairs[pair_key][:2]
+                _superset_card(
+                    gym_id, session_id, athlete_id, pair,
+                    [_resolve_exercise(gym_id, catalogue, canonical, str(b.get("exercise_id") or "")) for b in pair],
+                    by_block, [last_of(b) for b in pair], names, session.get("logged_by"), today,
+                    newest=current in pair, following=following.get(str(pair[0]["id"]), ""),
+                )
                 continue
-            drawn.add(pair_key)
-            pair = pairs[pair_key][:2]
-            _superset_card(
-                gym_id, session_id, athlete_id, pair,
-                [_resolve_exercise(gym_id, catalogue, canonical, str(b.get("exercise_id") or "")) for b in pair],
-                by_block, [last_of(b) for b in pair], names, session.get("logged_by"), today,
-                newest=current in pair, following=following.get(str(pair[0]["id"]), ""),
+            _block_card(
+                gym_id,
+                session_id,
+                athlete_id,
+                block,
+                _resolve_exercise(gym_id, catalogue, canonical, exercise_id),
+                by_block.get(str(block["id"]), []),
+                last_of(block),
+                names,
+                session.get("logged_by"),
+                today,
+                newest=block is current,
+                following=following.get(str(block["id"]), ""),
             )
-            continue
-        _block_card(
-            gym_id,
-            session_id,
-            athlete_id,
-            block,
-            _resolve_exercise(gym_id, catalogue, canonical, exercise_id),
-            by_block.get(str(block["id"]), []),
-            last_of(block),
-            names,
-            session.get("logged_by"),
-            today,
-            newest=block is current,
-            following=following.get(str(block["id"]), ""),
-        )
+
+    cards()
 
     with recap_slot:
         _recap(gym_id, athlete_id, session, names, today)
@@ -3719,8 +3726,12 @@ def render() -> None:
         return
 
     athlete_id = str(athlete["id"])
-    ui.flush_notice(_NOTICE)
-    ui.flush_undo(_NOTICE, lambda payload: _undo_restore(gym_id, payload), scope=athlete_id)
+    # In a container, so its place is there with or without a message. Drawn bare,
+    # «✓ 80×8» pushed every element one place down: the browser then held the
+    # old open card and a second, still empty one until the run ended.
+    with st.container():
+        ui.flush_notice(_NOTICE)
+        ui.flush_undo(_NOTICE, lambda payload: _undo_restore(gym_id, payload), scope=athlete_id)
 
     finished = st.session_state.get(_FINISHED)
     if isinstance(finished, dict):

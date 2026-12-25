@@ -103,20 +103,22 @@ html { font-size: 17px; }
   background: #FFF6EE;
   box-shadow: 0 2px 10px rgba(217, 105, 43, 0.18);
 }
-.st-key-log_active_card h3 { color: #B4501A; margin: 0; }
+.st-key-log_active_card h3 { color: #B4501A; margin: 0; padding: 0; font-size: 1.25rem; }
 
 /* While a tap is being written, Streamlit fades the whole page and leaves the
    cards about to change on screen as grey ghosts; on the gym's tablet that read
    as a frozen app showing yesterday's exercises. Nothing fades: what is on the
    screen stays readable until it is replaced, and one plain line says the tap
-   was taken. Elements are stale only during a rerun, so the line shows only then. */
+   was taken. Elements are stale only during a rerun, so the line shows only
+   then, and only if it takes long enough to wonder about. Not «Αποθήκευση…»:
+   opening a card is a rerun too, and saves nothing. */
 [data-stale="true"], [data-stale="true"] * {
   opacity: 1 !important;
   transition: none !important;
   filter: none !important;
 }
 body:has([data-stale="true"])::after {
-  content: "Αποθήκευση…";
+  content: "Μια στιγμή…";
   position: fixed;
   left: 50%;
   bottom: 24px;
@@ -129,7 +131,9 @@ body:has([data-stale="true"])::after {
   font-size: 1rem;
   box-shadow: 0 2px 10px rgba(0, 0, 0, 0.25);
   pointer-events: none;
+  animation: th-wait 0s linear 0.6s both;
 }
+@keyframes th-wait { from { visibility: hidden; } to { visibility: visible; } }
 </style>
 """
 

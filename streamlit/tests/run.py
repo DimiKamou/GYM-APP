@@ -2518,6 +2518,18 @@ def test_a_finished_exercise_folds_and_stays_folded() -> None:
     check("and it stays folded", f"log_kg_{state.BLOCK}" not in {w.key for w in at.text_input})
 
 
+def test_a_message_does_not_move_the_cards() -> None:
+    """A message drawn bare shifted every card a place down, and the tablet showed
+    the open exercise twice, once empty, until the run ended."""
+    state.reset()
+    at = open_log()
+    before = len(at.main.children)
+    next(b for b in at.button if b.label == "Καταχώρηση σετ").click().run()
+    check("the set was logged, with a message", bool(at.success))
+    check("and every element kept its place", len(at.main.children) == before,
+          f"{before} -> {len(at.main.children)}")
+
+
 def test_a_locked_phone_comes_back_to_the_same_workout() -> None:
     """A new browser session after a long lock: no athlete in memory, only the address."""
     state.reset()
