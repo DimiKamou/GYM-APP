@@ -3516,6 +3516,207 @@ def test_a_second_workout_the_same_day_asks_first() -> None:
           or at.session_state["session_id"] != state.SESSION)
 
 
+# ---------------------------------------------------------------------------
+# The bug audit: each of these failed before its fix.
+# ---------------------------------------------------------------------------
+
+def _block(block_id: str, exercise_id: str, position: int, pair: str | None = None,
+           gear: str | None = None, group: str | None = None) -> None:
+    state.STORE["blocks"].append({
+        "id": block_id, "gym_id": state.GYM, "session_id": state.SESSION, "exercise_id": exercise_id,
+        "position": position, "equipment": gear, "superset_id": pair, "muscle_group_id": group,
+        "note": None, "deleted_at": None,
+    })
+
+
+def test_a_superset_with_a_timed_half_opens() -> None:
+    """Both halves are open cards, and two containers with one key took the whole workout down."""
+    import streamlit as st
+
+    _fresh_workout_open()
+    bench = next(e for e in state.STORE["exercises"] if e["id"] == "e-bar")
+    state.STORE["exercises"].append(dict(bench, id="e-plank", name_el="Σανίδα", default_set_kind="duration"))
+    _block("h0", "e-bar", 0, pair="pp", gear="barbell")
+    _block("h1", "e-plank", 1, pair="pp")
+    st.cache_data.clear()
+    at = open_log()
+    keys = {w.key for w in list(at.text_input) + list(at.number_input)}
+    check("each half has its own form", {"log_kg_h0", "log_sec_h1"} <= keys, str(sorted(map(str, keys))))
+
+
+def _loaded_from_an_old_day() -> tuple[AppTest, str, str]:
+    import streamlit as st
+
+    state.reset()
+    st.cache_data.clear()
+    _past_workout("old1", (_gym_today() - timedelta(days=4)).isoformat(), [
+        ("e-bar", "barbell", [(60, 12, True), (65, 10, True), (70, 8, True)]),
+        ("e-db", "dumbbell", [(20, 10, True)]),
+    ])
+    _empty_open_workout()
+    at = open_log()
+    press(at, "log_load_go")
+    rows = sorted(state.rows("blocks", session_id=state.SESSION), key=lambda b: b["position"])
+    return at, str(rows[0]["id"]), str(rows[1]["id"])
+
+
+def test_a_reopened_exercise_still_starts_on_its_kilos() -> None:
+    """Folding a card threw its boxes away, and it came back at «» × 0."""
+    at, first, second = _loaded_from_an_old_day()
+    press(at, f"log_fold_{second}")
+    press(at, f"log_fold_{first}")
+    check("the kilos are there", at.text_input(key=f"log_kg_{first}").value == "60",
+          repr(at.text_input(key=f"log_kg_{first}").value))
+    check("and the reps", at.number_input(key=f"log_reps_{first}").value == 12)
+
+
+def test_times_and_comment_do_not_stay_for_the_next_set() -> None:
+    """×2 left standing wrote two of the next set as well."""
+    at, first, _ = _loaded_from_an_old_day()
+    at.number_input(key=f"log_times_{first}").set_value(2)
+    at.text_input(key=f"log_setnote_{first}").set_value("εύκολο")
+    press(at, f"log_set_{first}")
+    check("two sets went in", len(state.rows("sets", block_id=first)) == 2)
+    check("× σετ is back to one", at.number_input(key=f"log_times_{first}").value == 1)
+    check("the comment is gone", at.text_input(key=f"log_setnote_{first}").value == "")
+    check("and the third set of that day is next", at.text_input(key=f"log_kg_{first}").value == "70",
+          at.text_input(key=f"log_kg_{first}").value)
+
+
+def test_a_refused_set_keeps_what_was_typed() -> None:
+    at = _fresh_workout_open()
+    _block("typed", "e-bar", 0, gear="barbell")
+    import streamlit as st
+
+    st.cache_data.clear()
+    at = open_log()
+    at.text_input(key="log_kg_typed").set_value("82,5")
+    press(at, "log_set_typed")
+    check("it says what is missing", any("επανάληψη" in e.value for e in at.error), str([e.value for e in at.error]))
+    check("and nothing was written", not state.rows("sets", block_id="typed"))
+    check("the kilos are still in the box", at.text_input(key="log_kg_typed").value == "82,5",
+          repr(at.text_input(key="log_kg_typed").value))
+
+    at.number_input(key="log_reps_typed").set_value(8)
+    fake_supabase.FAIL_ONCE[:] = ["insert:sets"]
+    press(at, "log_set_typed")
+    check("a lost connection is said", any("δεν καταχωρήθηκε" in e.value for e in at.error))
+    check("and keeps them too", at.text_input(key="log_kg_typed").value == "82,5"
+          and at.number_input(key="log_reps_typed").value == 8)
+    press(at, "log_set_typed")
+    check("so a second press is enough", len(state.rows("sets", block_id="typed")) == 1)
+
+
+def test_the_sign_in_is_renewed_from_inside_the_cards() -> None:
+    """A fragment never passes the gate, so after an hour every set was refused."""
+    import streamlit as st
+    from lib import auth
+
+    state.reset()
+    st.session_state.clear()
+    st.session_state[db.ACCESS_KEY] = "old"
+    st.session_state[db.REFRESH_KEY] = "old-refresh"
+    st.session_state["_auth_expires_at"] = 9e12
+    fake_supabase.REFRESH_CALLS.clear()
+    check("a fresh one is left alone", auth.renew() is False and not fake_supabase.REFRESH_CALLS)
+    st.session_state["_auth_expires_at"] = 1.0
+    check("an expiring one is renewed", auth.renew() is True
+          and st.session_state[db.ACCESS_KEY] == "fresh-access", str(st.session_state.get(db.ACCESS_KEY)))
+    st.session_state["_auth_expires_at"] = 1.0
+    fake_supabase.REFRESH_FAILURE = "network"
+    try:
+        kept = auth.renew()
+    finally:
+        fake_supabase.REFRESH_FAILURE = None
+    check("and a dead network signs nobody out", kept is False and bool(st.session_state.get(db.ACCESS_KEY)))
+    st.session_state.clear()
+
+
+def test_a_note_survives_a_failed_write() -> None:
+    import streamlit as st
+
+    state.reset()
+    st.cache_data.clear()
+    at = open_athlete()
+    before = len(state.STORE["notes"])
+    box = next(t for t in at.text_area if str(t.key).startswith("athlete_note_"))
+    box.set_value("Πονάει ο δεξής ώμος")
+    fake_supabase.FAIL_ONCE[:] = ["insert:notes"]
+    press(at, "athlete_new_note")
+    box = next(t for t in at.text_area if str(t.key).startswith("athlete_note_"))
+    check("the text is still there", box.value == "Πονάει ο δεξής ώμος", repr(box.value))
+    press(at, "athlete_new_note")
+    box = next(t for t in at.text_area if str(t.key).startswith("athlete_note_"))
+    check("the second press writes it", len(state.STORE["notes"]) == before + 1)
+    check("and empties the box", not box.value, repr(box.value))
+
+
+def test_a_slot_continues_the_workout_already_open_today() -> None:
+    """The same athlete got two workouts on one day: one from the sheet, one from the calendar."""
+    import streamlit as st
+    from lib import gym
+
+    state.reset()
+    st.cache_data.clear()
+    _empty_open_workout()
+    today = gym.today(state.GYM)
+    for row in state.rows("sessions", id=state.SESSION):
+        row["local_date"] = today.isoformat()
+    _seed_slot("ap-open", state.ATHLETE, today)
+    before = len(state.STORE["sessions"])
+    at = open_screen(CALENDAR_DRIVER)
+    press(at, "go-ap-open")
+    check("no second workout", len(state.STORE["sessions"]) == before)
+    check("the slot points at the open one",
+          state.rows("appointments", id="ap-open")[0]["session_id"] == state.SESSION)
+
+    _seed_slot("ap-lost", state.ATHLETE, today, "20:00")
+    st.cache_data.clear()
+    at = open_screen(CALENDAR_DRIVER)
+    fake_supabase.FAIL_ONCE[:] = ["update:appointments"]
+    press(at, "go-ap-lost")
+    made = [s for s in state.STORE["sessions"][before:] if not s.get("deleted_at")]
+    check("a slot that did not link leaves no empty workout behind", not made, str(made))
+    check("nor is the open one touched", not state.deleted("sessions", state.SESSION))
+
+
+def test_programme_writes_say_when_nothing_changed() -> None:
+    import streamlit as st
+    from lib import programs, share
+
+    state.reset()
+    st.cache_data.clear()
+    program, _, assignment = _seed_programme()
+    for name, write in (
+        ("a removal", lambda: programs.soft_delete(state.GYM, "programs", "nobody")),
+        ("a rename", lambda: programs.rename_program(state.GYM, "nobody", "Χ")),
+        ("a revoked link", lambda: share.revoke(state.GYM, "nobody")),
+    ):
+        try:
+            write()
+            raised = False
+        except RuntimeError:
+            raised = True
+        check(f"{name} that reached no row is an error", raised)
+
+    athlete = state.STORE["athletes"][0]["id"]
+    other = programs.create_program(state.GYM, "Πρόγραμμα Β", athlete)
+    fake_supabase.FAIL_ONCE[:] = ["insert:athlete_programs"]
+    try:
+        programs.assign(state.GYM, athlete, other, [1])
+    except Exception:
+        pass
+    kept = programs.assignment(state.GYM, athlete)
+    check("a failed change of programme leaves the old one", bool(kept) and kept["id"] == assignment, str(kept))
+
+    at = open_screen(PROGRAMS_DRIVER)
+    fake_supabase.FAIL_ONCE[:] = ["update:programs"]
+    press(at, f"prog_del_{program}")
+    check("a lost connection is a sentence, not a traceback", "δεν αφαιρέθηκε" in texts(at)
+          or any("δεν αφαιρέθηκε" in e.value for e in at.error), texts(at)[:300])
+    check("and the programme is still there", not state.deleted("programs", program))
+
+
 def main() -> int:
     tests = [value for name, value in sorted(globals().items()) if name.startswith("test_")]
     for test in tests:

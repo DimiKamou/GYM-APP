@@ -1,10 +1,14 @@
+import type { SupabaseClient } from '@supabase/supabase-js'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { newId } from '@/data/ids'
 import {
   Outbox,
   OutboxTransportError,
+  clearOutboxStorage,
+  createIdbStorage,
   createOutbox,
+  createSupabaseTransport,
   deadLetterKey,
   outboxKey,
   type OpResult,
@@ -462,5 +466,71 @@ describe('persistence', () => {
     off()
     expect(seen[0]).toBe(1)
     expect(seen.at(-1)).toBe(0)
+  })
+})
+
+describe('what the network says about a batch', () => {
+  const set = () => ({ entity: 'sets' as const, id: setId, payload: { reps: 8 } })
+  const failingClient = (code: string | undefined) =>
+    createSupabaseTransport({
+      rpc: async () => ({ data: null, error: { message: 'TypeError: Failed to fetch', code } }),
+    } as unknown as SupabaseClient)
+
+  // postgrest-js reports a dropped connection as an empty string, not as a missing code.
+  it.each(['', undefined, 'PGRST303', 'PGRST000', '40P01', '53300', '57014'])(
+    'keeps the op queued on a transient failure (%s)',
+    async (code) => {
+      const { outbox } = makeOutbox(failingClient(code))
+      await outbox.enqueue(set())
+      await outbox.drain()
+      expect(await outbox.pending()).toHaveLength(1)
+      expect(await outbox.dead()).toHaveLength(0)
+    },
+  )
+
+  it('dead-letters a batch the server refused', async () => {
+    const { outbox } = makeOutbox(failingClient('42501'))
+    await outbox.enqueue(set())
+    await outbox.drain()
+    expect(await outbox.dead()).toHaveLength(1)
+  })
+})
+
+describe('waiting for one write', () => {
+  it('resolves once the server has it', async () => {
+    const { outbox } = makeOutbox(recordingTransport(allOk).transport)
+    const op = await outbox.enqueue({ entity: 'sets', id: setId, payload: { reps: 8 } })
+    expect(await outbox.flush(op.opId, 3_000)).toBe('applied')
+  })
+
+  it('says a refused write was refused', async () => {
+    const { transport } = recordingTransport((ops) => ops.map((op) => ({ op_id: op.op_id, status: 'rejected' })))
+    const { outbox } = makeOutbox(transport)
+    const op = await outbox.enqueue({ entity: 'sets', id: setId, payload: { reps: 8 } })
+    expect(await outbox.flush(op.opId, 3_000)).toBe('rejected')
+  })
+
+  it('does not wait without a signal', async () => {
+    const { outbox } = makeOutbox(recordingTransport(allOk).transport, { isOnline: () => false })
+    const op = await outbox.enqueue({ entity: 'sets', id: setId, payload: { reps: 8 } })
+    expect(await outbox.flush(op.opId, 3_000)).toBe('waiting')
+    expect(await outbox.pending()).toHaveLength(1)
+  })
+
+  it('is answered by the drain already in flight', async () => {
+    const { outbox } = makeOutbox(recordingTransport(allOk).transport)
+    const first = await outbox.enqueue({ entity: 'sets', id: setId, payload: { reps: 8 } })
+    const one = outbox.flush(first.opId, 3_000)
+    const second = await outbox.enqueue({ entity: 'sets', id: newId(), payload: { reps: 9 } })
+    expect(await Promise.all([one, outbox.flush(second.opId, 3_000)])).toEqual(['applied', 'applied'])
+  })
+})
+
+describe('signing out', () => {
+  it('leaves nothing for the next trainer in the same tab', async () => {
+    const { outbox } = makeOutbox(recordingTransport(allOk).transport, { storage: createIdbStorage() })
+    await outbox.enqueue({ entity: 'sets', id: setId, payload: { reps: 8 } })
+    await clearOutboxStorage(GYM)
+    expect(await outbox.pending()).toHaveLength(0)
   })
 })

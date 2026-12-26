@@ -311,15 +311,11 @@ class _Query:
         named |= {key for row in self._written for key in row}
         named |= set(getattr(self, "_patch", {}) or {})
         for column in sorted(missing & named):
-            if self._mode == "insert":
-                # Nothing was written: the INSERT is one statement.
-                store = self._store.get(self._table, [])
-                for row in self._written:
-                    if row in store:
-                        store.remove(row)
+            self._unwrite()
             raise _MissingColumn(f"column {self._table}.{column} does not exist")
         if FAIL_ONCE and FAIL_ONCE[0] == f"{self._mode}:{self._table}":
             FAIL_ONCE.pop(0)
+            self._unwrite()
             raise _NetworkDown("connection reset by peer")
         if self._mode == "insert":
             return _Response([self._project(r) for r in self._written])
@@ -342,6 +338,15 @@ class _Query:
             # returns nothing.
             return _Response([self._project(r) for r in self._rows])
         return _Response([self._project(r) for r in self._rows])
+
+    def _unwrite(self) -> None:
+        """A refused INSERT wrote nothing: it is one statement."""
+        if self._mode != "insert":
+            return
+        store = self._store.get(self._table, [])
+        for row in self._written:
+            if row in store:
+                store.remove(row)
 
     def _project(self, row: dict[str, Any]) -> dict[str, Any]:
         if self._columns is None:

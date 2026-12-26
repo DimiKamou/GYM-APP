@@ -98,12 +98,12 @@ html { font-size: 17px; }
 
 /* The exercise being logged (views/log.py, key log_active_card): one card on
    the screen is open, and it is found at a glance between sets. */
-.st-key-log_active_card {
+.st-key-log_active_card, .st-key-log_active_card_2 {
   border: 3px solid #D9692B !important;
   background: #FFF6EE;
   box-shadow: 0 2px 10px rgba(217, 105, 43, 0.18);
 }
-.st-key-log_active_card h3 { color: #B4501A; margin: 0; padding: 0; font-size: 1.25rem; }
+.st-key-log_active_card h3, .st-key-log_active_card_2 h3 { color: #B4501A; margin: 0; padding: 0; font-size: 1.25rem; }
 
 /* While a tap is being written, Streamlit fades the whole page and leaves the
    cards about to change on screen as grey ghosts; on the gym's tablet that read

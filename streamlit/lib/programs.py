@@ -257,8 +257,16 @@ def create_program(gym_id: str, name: str, athlete_id: str | None = None) -> str
     return str(rows[0]["id"])
 
 
+def _reached(response: Any) -> None:
+    """An UPDATE a policy refused, or of a row already gone, matches nothing and
+    reports success; the screen then said «αφαιρέθηκε» about a row still there."""
+    if not (response.data or []):
+        raise RuntimeError("δεν άλλαξε τίποτα στη βάση. Ανανέωσε και δοκίμασε ξανά.")
+
+
 def rename_program(gym_id: str, program_id: str, name: str) -> None:
-    db.client().table("programs").update({"name": name.strip()}).eq("gym_id", gym_id).eq("id", program_id).execute()
+    _reached(db.client().table("programs").update({"name": name.strip()}).eq(
+        "gym_id", gym_id).eq("id", program_id).execute())
     forget()
 
 
@@ -268,6 +276,8 @@ def add_day(gym_id: str, program: dict[str, Any], name: str = "") -> str:
     if name.strip():
         payload["name"] = name.strip()
     rows = db.client().table("program_days").insert(payload).execute().data or []
+    # The day is in, whatever becomes of the order: the screen has to show it.
+    forget()
     _extend_default_order(gym_id, program, position)
     forget()
     return str(rows[0]["id"]) if rows else ""
@@ -309,13 +319,13 @@ def update_item(gym_id: str, item_id: str, values: dict[str, Any]) -> None:
 def soft_delete(gym_id: str, table: str, row_id: str) -> None:
     from datetime import datetime, timezone
 
-    db.client().table(table).update({"deleted_at": datetime.now(timezone.utc).isoformat()}).eq(
-        "gym_id", gym_id).eq("id", row_id).execute()
+    _reached(db.client().table(table).update({"deleted_at": datetime.now(timezone.utc).isoformat()}).eq(
+        "gym_id", gym_id).eq("id", row_id).execute())
     forget()
 
 
 def restore(gym_id: str, table: str, row_id: str) -> None:
-    db.client().table(table).update({"deleted_at": None}).eq("gym_id", gym_id).eq("id", row_id).execute()
+    _reached(db.client().table(table).update({"deleted_at": None}).eq("gym_id", gym_id).eq("id", row_id).execute())
     forget()
 
 
@@ -362,7 +372,8 @@ def new_for_athlete(
 
 
 def assign(gym_id: str, athlete_id: str, program_id: str, order: list[int]) -> None:
-    """Hand a programme to an athlete. The previous one, if any, ends first."""
+    """Hand a programme to an athlete. The previous one, if any, ends first —
+    and comes back if the new one is not written, or the athlete has none."""
     from datetime import datetime, timezone
 
     client = db.client()
@@ -371,12 +382,21 @@ def assign(gym_id: str, athlete_id: str, program_id: str, order: list[int]) -> N
         client.table("athlete_programs").update(
             {"deleted_at": datetime.now(timezone.utc).isoformat()}
         ).eq("gym_id", gym_id).eq("id", current["id"]).execute()
-    rows = client.table("athlete_programs").insert({
-        "gym_id": gym_id, "athlete_id": athlete_id, "program_id": program_id, "sequence": order,
-    }).execute().data or []
+    try:
+        rows = client.table("athlete_programs").insert({
+            "gym_id": gym_id, "athlete_id": athlete_id, "program_id": program_id, "sequence": order,
+        }).execute().data
+        if not rows:
+            raise RuntimeError("Η ανάθεση δεν γράφτηκε — μόνο ο ιδιοκτήτης αναθέτει προγράμματα.")
+    except Exception:
+        if current:
+            try:
+                restore(gym_id, "athlete_programs", str(current["id"]))
+            except Exception:
+                pass
+        forget()
+        raise
     forget()
-    if not rows:
-        raise RuntimeError("Η ανάθεση δεν γράφτηκε — μόνο ο ιδιοκτήτης αναθέτει προγράμματα.")
 
 
 def unassign(gym_id: str, assignment_id: str) -> None:
