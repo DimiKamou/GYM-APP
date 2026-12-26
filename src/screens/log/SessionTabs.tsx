@@ -152,7 +152,7 @@ function AthletePickSheet({
     setBusy(true)
     try {
       const id = newId()
-      await createSession.mutateAsync({ id, athleteId: athlete.id })
+      if ((await createSession.mutateAsync({ id, athleteId: athlete.id })) === 'failed') return
       openTab(id, athlete.id)
       setSearch('')
       onClose()

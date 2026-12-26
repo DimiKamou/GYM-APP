@@ -177,6 +177,11 @@ function lastValueOf(last: LastPerformance, field: SetField): number | null {
   }
 }
 
+/** After every block, not `length`: with one removed the count is a position already taken. */
+function nextPosition(blocks: ReadonlyArray<{ position: number }>): number {
+  return Math.max(-1, ...blocks.map((block) => block.position)) + 1
+}
+
 /**
  * Holds the screen awake for as long as the session is active.
  *
@@ -582,7 +587,7 @@ function LogScreenBody() {
       sessionId,
       blockId: newId(),
       exerciseId,
-      position: session.blocks.length + (second ? 1 : 0),
+      position: nextPosition(session.blocks) + (second ? 1 : 0),
       equipment: fixedTool(exerciseId),
       muscleGroupId: caps.blockGroups && underGroup && underGroup !== primary ? underGroup : null,
       supersetId: caps.blockGroups ? (superset ?? null) : null,
@@ -596,17 +601,21 @@ function LogScreenBody() {
     if (!session || !sessionId || !athleteId || !nextDay) return
     setFilling(true)
     try {
-      for (const [offset, item] of nextDay.day.items.entries()) {
-        await addBlock.mutateAsync({
-          sessionId,
-          blockId: newId(),
-          exerciseId: item.exerciseId,
-          position: session.blocks.length + offset,
-          equipment: item.equipment ?? fixedTool(item.exerciseId),
-          muscleGroupId: caps.blockGroups ? item.muscleGroupId : null,
-          programItemId: item.id,
-        })
-      }
+      const start = nextPosition(session.blocks)
+      // Together: the outbox sends them as one batch, in this order.
+      await Promise.all(
+        nextDay.day.items.map((item, offset) =>
+          addBlock.mutateAsync({
+            sessionId,
+            blockId: newId(),
+            exerciseId: item.exerciseId,
+            position: start + offset,
+            equipment: item.equipment ?? fixedTool(item.exerciseId),
+            muscleGroupId: caps.blockGroups ? item.muscleGroupId : null,
+            programItemId: item.id,
+          }),
+        ),
+      )
       updateSession.mutate({
         sessionId,
         athleteId,
@@ -631,6 +640,8 @@ function LogScreenBody() {
       const who = memberName.get(workout.session.creditedTo ?? workout.session.loggedBy)
       const label = [formatDate(workout.session.localDate, locale), who].filter(Boolean).join(' · ')
       const fromOld: Record<Uuid, { label: string; sets: OldSet[] }> = {}
+      const start = nextPosition(session.blocks)
+      const writes: Array<Promise<unknown>> = []
       for (const [offset, old] of blocks.entries()) {
         const blockId = newId()
         let supersetId: Uuid | null = null
@@ -638,15 +649,17 @@ function LogScreenBody() {
           supersetId = pairs.get(old.supersetId) ?? newId()
           pairs.set(old.supersetId, supersetId)
         }
-        await addBlock.mutateAsync({
-          sessionId,
-          blockId,
-          exerciseId: old.exerciseId,
-          position: session.blocks.length + offset,
-          equipment: old.equipment,
-          muscleGroupId: caps.blockGroups ? (old.muscleGroupId ?? null) : null,
-          supersetId: caps.blockGroups ? supersetId : null,
-        })
+        writes.push(
+          addBlock.mutateAsync({
+            sessionId,
+            blockId,
+            exerciseId: old.exerciseId,
+            position: start + offset,
+            equipment: old.equipment,
+            muscleGroupId: caps.blockGroups ? (old.muscleGroupId ?? null) : null,
+            supersetId: caps.blockGroups ? supersetId : null,
+          }),
+        )
         const sets = workout.sets
           .filter((s) => s.blockId === old.id)
           .sort((a, b) => a.position - b.position || (a.id < b.id ? -1 : 1))
@@ -654,6 +667,7 @@ function LogScreenBody() {
         fromOld[blockId] = { label, sets }
       }
       updateMemo((m) => ({ ...m, fromOld: { ...m.fromOld, ...fromOld } }))
+      await Promise.all(writes)
       setOldDayOpen(false)
     } finally {
       setFilling(false)
@@ -701,7 +715,11 @@ function LogScreenBody() {
     try {
       // Status and `finished_at` only. It does NOT lock the session: a coach who remembers the
       // last set at the front desk has to be able to add it, or this is worse than paper.
-      await finishSession.mutateAsync({ sessionId, athleteId })
+      const state = await finishSession.mutateAsync({ sessionId, athleteId })
+      if (state === 'failed') {
+        toast.show({ message: t('log.finishFailed'), tone: 'danger' })
+        return
+      }
       setFinishOpen(false)
       toast.show({ message: t('log.sessionFinished') })
       // In a group session, the next athlete's tab: the coach is still in the room.

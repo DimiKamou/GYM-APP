@@ -540,6 +540,7 @@ export const el = {
     /** Finishing is not a lock. Say so, or a coach retypes the last set on paper. */
     finishHint: 'Μπορείς να προσθέσεις σετ και μετά την ολοκλήρωση.',
     sessionFinished: 'Η προπόνηση ολοκληρώθηκε',
+    finishFailed: 'Η προπόνηση δεν έκλεισε. Δοκίμασε ξανά.',
     howDidItGo: 'Πώς πήγε;',
     optional: 'Προαιρετικό',
     noteForNext: 'Σημείωση για τον επόμενο',
@@ -761,6 +762,8 @@ export const el = {
     exportFailed: 'Η εξαγωγή απέτυχε. Δοκίμασε ξανά ή άνοιξε την εφαρμογή εκτός ιδιωτικής περιήγησης.',
     accountDemo: 'Σε λειτουργία επίδειξης δεν υπάρχει λογαριασμός.',
     signOutHint: 'Καθαρίζει τα προσωρινά δεδομένα αυτής της συσκευής.',
+    signOutUnsent: 'Αλλαγές που δεν έχουν σταλεί: {{count}}. Αν αποσυνδεθείς τώρα, χάνονται. Βρες σήμα και δοκίμασε ξανά.',
+    signOutAnyway: 'Αποσύνδεση, χάσιμο αλλαγών',
     /** Which backend is live, said in words a coach can act on. "Επίδειξη" is not a
         disclaimer here: it is the difference between data that exists in one browser and data
         the gym owns. */

@@ -72,6 +72,13 @@ the whole app.
 **Wrap every `localStorage` / IndexedDB access in try/catch.** In private mode and locked-down browsers the
 accessor itself throws, not just the read.
 
+**Mutations run with `networkMode: 'always'`, and an empty error code is "no network".** React Query's
+default pauses a mutation offline, so the write never reaches the outbox and dies with the tab. And
+postgrest-js reports a dropped connection as `code: ''`: read as a refusal, it dead-letters the coach's sets.
+
+**PostgREST cuts an answer at 1000 rows and says nothing.** A read that can grow goes through `allRows` /
+`rowsForIds` in `src/data/repo/supabase.ts`, with a total order; ids travel in the URL, a hundred at a time.
+
 **Links the app hands out are built from `publicOrigin()`, never `window.location.origin`.** In the
 store apps the origin is the phone (`https://localhost`); an invite built from it opens nothing.
 
@@ -120,6 +127,12 @@ answer to that: `python3 tests/run.py` presses real buttons through
 `streamlit.testing.v1.AppTest` against an in-memory PostgREST, and
 `streamlit run tests/demo_app.py` puts the whole app in a browser with no
 Supabase behind it.
+
+**A fragment never passes `auth.gate()`.** The exercise cards are one, so they renew the sign-in themselves
+(`auth.renew()`); without it every set was refused after an hour on the same workout.
+
+**Set boxes take their value from `_prime_form`, never from `value=` or `clear_on_submit`.** A folded card
+drops its boxes' state, a keyed box ignores a new `value=`, and `clear_on_submit` also wipes a refused form.
 
 **Ask for every column you read.** PostgREST returns exactly the columns named
 in `.select(...)` and nothing complains about the rest — a screen reading one it

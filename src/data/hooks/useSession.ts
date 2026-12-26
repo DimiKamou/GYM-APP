@@ -21,7 +21,7 @@ import {
   type UseQueryResult,
 } from '@tanstack/react-query'
 
-import { useGymId } from '@/auth/useAuth'
+import { useAuth, useGymId } from '@/auth/useAuth'
 import { keys } from '@/data/keys'
 import { useRepo } from '@/data/repo/useRepo'
 import type { BlockExtras, NewSessionInput, NewSetInput, ProgressData, WriteState } from '@/data/repo/types'
@@ -48,6 +48,21 @@ async function patchTree(
   const previous = client.getQueryData<SessionTree | null>(key)
   if (previous) client.setQueryData<SessionTree>(key, edit(previous))
   return { key, previous }
+}
+
+const TREE_WRITE = ['session-tree-write'] as const
+
+/**
+ * Refetch the tree once the LAST of its writes has settled. A refetch started while another is
+ * still on its way answers without it, and the row the coach just typed blinks off the screen.
+ */
+function invalidateTree(client: QueryClient, gymId: Uuid, sessionId: Uuid): void {
+  const writing = client.isMutating({
+    mutationKey: TREE_WRITE,
+    predicate: (m) => (m.state.variables as { sessionId?: Uuid } | undefined)?.sessionId === sessionId,
+  })
+  // The one settling right now is still counted.
+  if (writing <= 1) void client.invalidateQueries({ queryKey: keys.sessionTree(gymId, sessionId) })
 }
 
 interface TreeContext {
@@ -128,13 +143,48 @@ export function useCreateSession(): UseMutationResult<WriteState, Error, CreateS
   const gymId = useGymId()
   const repo = useRepo()
   const client = useQueryClient()
+  const { membership } = useAuth()
   return useMutation({
     mutationFn: (vars: CreateSessionVars) => repo.createSession(gymId, vars),
-    onSuccess(_state, vars) {
+    onSuccess(state, vars) {
+      // No signal: the server cannot be asked for the workout it has not heard of, and the log
+      // would open on a spinner until the phone finds a network.
+      if (state === 'queued') {
+        client.setQueryData<SessionTree>(
+          keys.sessionTree(gymId, vars.id),
+          draftSession(gymId, membership?.id ?? '', vars),
+        )
+        void client.invalidateQueries({ queryKey: keys.sessionTree(gymId, vars.id) })
+      }
       void client.invalidateQueries({ queryKey: keys.athleteSessions(gymId, vars.athleteId) })
       void client.invalidateQueries({ queryKey: keys.briefing(gymId, vars.athleteId) })
     },
   })
+}
+
+function draftSession(gymId: Uuid, author: Uuid, vars: CreateSessionVars): SessionTree {
+  const now = new Date()
+  const day = [now.getFullYear(), now.getMonth() + 1, now.getDate()].map((n) => String(n).padStart(2, '0'))
+  const at = now.toISOString()
+  return {
+    id: vars.id,
+    gymId,
+    athleteId: vars.athleteId,
+    loggedBy: author,
+    creditedTo: null,
+    appointmentId: null,
+    title: vars.title ?? null,
+    notes: null,
+    status: 'active',
+    startedAt: vars.startedAt ?? at,
+    finishedAt: null,
+    localDate: day.join('-'),
+    createdAt: at,
+    updatedAt: at,
+    deletedAt: null,
+    createdBy: author,
+    blocks: [],
+  }
 }
 
 export interface UpdateSessionVars {
@@ -148,12 +198,13 @@ export function useUpdateSession(): UseMutationResult<WriteState, Error, UpdateS
   const repo = useRepo()
   const client = useQueryClient()
   return useMutation({
+    mutationKey: TREE_WRITE,
     mutationFn: (vars: UpdateSessionVars) => repo.updateSession(gymId, vars.sessionId, vars.patch),
     onMutate: (vars) =>
       patchTree(client, gymId, vars.sessionId, (tree) => ({ ...tree, ...vars.patch })),
     onError: (_error, _vars, context) => rollback(client, context),
     onSettled(_state, _error, vars) {
-      void client.invalidateQueries({ queryKey: keys.sessionTree(gymId, vars.sessionId) })
+      invalidateTree(client, gymId, vars.sessionId)
       // Re-crediting a session changes whose name is on it, which is the briefing's whole job.
       void client.invalidateQueries({ queryKey: keys.athleteSessions(gymId, vars.athleteId) })
       void client.invalidateQueries({ queryKey: keys.briefing(gymId, vars.athleteId) })
@@ -171,9 +222,17 @@ export function useFinishSession(): UseMutationResult<WriteState, Error, Session
   const repo = useRepo()
   const client = useQueryClient()
   return useMutation({
+    mutationKey: TREE_WRITE,
     mutationFn: (vars: SessionRef) => repo.finishSession(gymId, vars.sessionId),
+    onMutate: (vars) =>
+      patchTree(client, gymId, vars.sessionId, (tree) => ({
+        ...tree,
+        status: 'finished',
+        finishedAt: new Date().toISOString(),
+      })),
+    onError: (_error, _vars, context) => rollback(client, context),
     onSettled(_state, _error, vars) {
-      void client.invalidateQueries({ queryKey: keys.sessionTree(gymId, vars.sessionId) })
+      invalidateTree(client, gymId, vars.sessionId)
       void client.invalidateQueries({ queryKey: keys.athleteSessions(gymId, vars.athleteId) })
       void client.invalidateQueries({ queryKey: keys.briefing(gymId, vars.athleteId) })
     },
@@ -210,6 +269,7 @@ export function useAddBlock(): UseMutationResult<WriteState, Error, AddBlockVars
   const repo = useRepo()
   const client = useQueryClient()
   return useMutation({
+    mutationKey: TREE_WRITE,
     mutationFn: (vars: AddBlockVars) =>
       repo.addBlock(gymId, vars.sessionId, vars.blockId, vars.exerciseId, vars.position, {
         equipment: vars.equipment,
@@ -218,10 +278,45 @@ export function useAddBlock(): UseMutationResult<WriteState, Error, AddBlockVars
         muscleGroupId: vars.muscleGroupId,
         programItemId: vars.programItemId,
       }),
+    onMutate: (vars) =>
+      patchTree(client, gymId, vars.sessionId, (tree) => ({
+        ...tree,
+        blocks: [...tree.blocks, draftBlock(gymId, vars)].sort(byPosition),
+      })),
+    onError: (_error, _vars, context) => rollback(client, context),
     onSettled(_state, _error, vars) {
-      void client.invalidateQueries({ queryKey: keys.sessionTree(gymId, vars.sessionId) })
+      invalidateTree(client, gymId, vars.sessionId)
     },
   })
+}
+
+function draftBlock(gymId: Uuid, vars: AddBlockVars): SessionTree['blocks'][number] {
+  const at = new Date().toISOString()
+  return {
+    id: vars.blockId,
+    gymId,
+    sessionId: vars.sessionId,
+    exerciseId: vars.exerciseId,
+    position: vars.position,
+    note: vars.note ?? null,
+    equipment: vars.equipment ?? null,
+    supersetId: vars.supersetId ?? null,
+    muscleGroupId: vars.muscleGroupId ?? null,
+    programItemId: vars.programItemId ?? null,
+    createdAt: at,
+    updatedAt: at,
+    deletedAt: null,
+    createdBy: null,
+    sets: [],
+  }
+}
+
+/** One block of the cached tree, changed in place. */
+function patchBlock(client: QueryClient, gymId: Uuid, vars: BlockRef, patch: Partial<Block>): Promise<TreeContext> {
+  return patchTree(client, gymId, vars.sessionId, (tree) => ({
+    ...tree,
+    blocks: tree.blocks.map((block) => (block.id === vars.blockId ? { ...block, ...patch } : block)),
+  }))
 }
 
 export interface BlockRef {
@@ -239,10 +334,13 @@ export function useUpdateBlock(): UseMutationResult<
   const repo = useRepo()
   const client = useQueryClient()
   return useMutation({
+    mutationKey: TREE_WRITE,
     mutationFn: (vars: BlockRef & { patch: Partial<Pick<Block, 'equipment' | 'muscleGroupId' | 'supersetId'>> }) =>
       repo.updateBlock(gymId, vars.blockId, vars.patch),
+    onMutate: (vars) => patchBlock(client, gymId, vars, vars.patch),
+    onError: (_error, _vars, context) => rollback(client, context),
     onSettled(_state, _error, vars) {
-      void client.invalidateQueries({ queryKey: keys.sessionTree(gymId, vars.sessionId) })
+      invalidateTree(client, gymId, vars.sessionId)
     },
   })
 }
@@ -256,10 +354,17 @@ export function useSetBlockExercise(): UseMutationResult<
   const repo = useRepo()
   const client = useQueryClient()
   return useMutation({
+    mutationKey: TREE_WRITE,
     mutationFn: (vars: BlockRef & { exerciseId: Uuid; equipment?: Equipment | null }) =>
       repo.setBlockExercise(gymId, vars.blockId, vars.exerciseId, vars.equipment),
+    onMutate: (vars) =>
+      patchBlock(client, gymId, vars, {
+        exerciseId: vars.exerciseId,
+        ...(vars.equipment === undefined ? {} : { equipment: vars.equipment }),
+      }),
+    onError: (_error, _vars, context) => rollback(client, context),
     onSettled(_state, _error, vars) {
-      void client.invalidateQueries({ queryKey: keys.sessionTree(gymId, vars.sessionId) })
+      invalidateTree(client, gymId, vars.sessionId)
     },
   })
 }
@@ -269,6 +374,7 @@ export function useDeleteBlock(): UseMutationResult<WriteState, Error, BlockRef>
   const repo = useRepo()
   const client = useQueryClient()
   return useMutation({
+    mutationKey: TREE_WRITE,
     mutationFn: (vars: BlockRef) => repo.deleteBlock(gymId, vars.blockId),
     onMutate: (vars) =>
       patchTree(client, gymId, vars.sessionId, (tree) => ({
@@ -277,7 +383,7 @@ export function useDeleteBlock(): UseMutationResult<WriteState, Error, BlockRef>
       })),
     onError: (_error, _vars, context) => rollback(client, context),
     onSettled(_state, _error, vars) {
-      void client.invalidateQueries({ queryKey: keys.sessionTree(gymId, vars.sessionId) })
+      invalidateTree(client, gymId, vars.sessionId)
     },
   })
 }
@@ -302,7 +408,7 @@ export interface SetContext {
 export type AddSetVars = NewSetInput & SetContext
 
 function invalidateAfterSetWrite(client: QueryClient, gymId: Uuid, vars: SetContext): void {
-  void client.invalidateQueries({ queryKey: keys.sessionTree(gymId, vars.sessionId) })
+  invalidateTree(client, gymId, vars.sessionId)
   void client.invalidateQueries({
     queryKey: keys.lastPerformance(gymId, vars.athleteId, vars.exerciseId),
   })
@@ -316,6 +422,7 @@ export function useAddSet(): UseMutationResult<WriteState, Error, AddSetVars> {
   const client = useQueryClient()
 
   return useMutation({
+    mutationKey: TREE_WRITE,
     mutationFn: (vars: AddSetVars) =>
       repo.addSet(gymId, {
         id: vars.id,
@@ -381,6 +488,7 @@ export function useUpdateSet(): UseMutationResult<WriteState, Error, UpdateSetVa
   const repo = useRepo()
   const client = useQueryClient()
   return useMutation({
+    mutationKey: TREE_WRITE,
     mutationFn: (vars: UpdateSetVars) => repo.updateSet(gymId, vars.setId, vars.patch),
     onMutate: (vars) =>
       patchTree(client, gymId, vars.sessionId, (tree) => ({
@@ -397,20 +505,28 @@ export function useUpdateSet(): UseMutationResult<WriteState, Error, UpdateSetVa
 
 export type SetRef = SetContext & { setId: Uuid }
 
+/** Sets deleted in this tab, so the undo can redraw one without a network to ask. */
+const removedSets = new Map<Uuid, WorkoutSet>()
+
 export function useDeleteSet(): UseMutationResult<WriteState, Error, SetRef> {
   const gymId = useGymId()
   const repo = useRepo()
   const client = useQueryClient()
   return useMutation({
+    mutationKey: TREE_WRITE,
     mutationFn: (vars: SetRef) => repo.deleteSet(gymId, vars.setId),
     onMutate: (vars) =>
-      patchTree(client, gymId, vars.sessionId, (tree) => ({
-        ...tree,
-        blocks: tree.blocks.map((block) => ({
-          ...block,
-          sets: block.sets.filter((set) => set.id !== vars.setId),
-        })),
-      })),
+      patchTree(client, gymId, vars.sessionId, (tree) => {
+        const gone = tree.blocks.flatMap((block) => block.sets).find((set) => set.id === vars.setId)
+        if (gone) removedSets.set(gone.id, gone)
+        return {
+          ...tree,
+          blocks: tree.blocks.map((block) => ({
+            ...block,
+            sets: block.sets.filter((set) => set.id !== vars.setId),
+          })),
+        }
+      }),
     onError: (_error, _vars, context) => rollback(client, context),
     onSettled: (_state, _error, vars) => invalidateAfterSetWrite(client, gymId, vars),
   })
@@ -422,7 +538,22 @@ export function useRestoreSet(): UseMutationResult<WriteState, Error, SetRef> {
   const repo = useRepo()
   const client = useQueryClient()
   return useMutation({
+    mutationKey: TREE_WRITE,
     mutationFn: (vars: SetRef) => repo.restoreSet(gymId, vars.setId),
+    onMutate: (vars) =>
+      patchTree(client, gymId, vars.sessionId, (tree) => {
+        const back = removedSets.get(vars.setId)
+        if (!back) return tree
+        return {
+          ...tree,
+          blocks: tree.blocks.map((block) =>
+            block.id === back.blockId && !block.sets.some((set) => set.id === back.id)
+              ? { ...block, sets: [...block.sets, back].sort(byPosition) }
+              : block,
+          ),
+        }
+      }),
+    onError: (_error, _vars, context) => rollback(client, context),
     onSettled: (_state, _error, vars) => invalidateAfterSetWrite(client, gymId, vars),
   })
 }

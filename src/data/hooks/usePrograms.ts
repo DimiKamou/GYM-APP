@@ -198,17 +198,24 @@ export function useStartProgramDay(): UseMutationResult<Uuid, Error, StartDayVar
       let sessionId = open?.id
       if (!sessionId) {
         sessionId = newId()
-        await repo.createSession(gymId, { id: sessionId, athleteId, title: null })
+        const made = await repo.createSession(gymId, { id: sessionId, athleteId, title: null })
+        if (made === 'failed') throw new Error('workout not started')
       }
       const tree = await repo.getSessionTree(gymId, sessionId)
       const start = Math.max(-1, ...(tree?.blocks ?? []).map((b) => b.position)) + 1
-      for (const [offset, item] of day.items.entries()) {
-        await repo.addBlock(gymId, sessionId, newId(), item.exerciseId, start + offset, {
-          equipment: item.equipment,
-          muscleGroupId: item.muscleGroupId,
-          programItemId: item.id,
-        })
-      }
+      // Together, not one by one: each waits for the server's answer, and the outbox sends them
+      // in this order as one batch.
+      const into = sessionId
+      const written = await Promise.all(
+        day.items.map((item, offset) =>
+          repo.addBlock(gymId, into, newId(), item.exerciseId, start + offset, {
+            equipment: item.equipment,
+            muscleGroupId: item.muscleGroupId,
+            programItemId: item.id,
+          }),
+        ),
+      )
+      if (written.includes('failed')) throw new Error('exercises not written')
       const assignment = store ? await store.assignment(gymId, athleteId) : null
       let step: number | null = null
       if (store && assignment && assignment.programId === program.id) {
@@ -221,11 +228,13 @@ export function useStartProgramDay(): UseMutationResult<Uuid, Error, StartDayVar
       })
       return sessionId
     },
-    onSettled(_id, _error, vars) {
+    onSettled(id, _error, vars) {
       const athleteId = vars.program.athleteId ?? 'none'
       void client.invalidateQueries({ queryKey: keys.athleteSessions(gymId, athleteId) })
       void client.invalidateQueries({ queryKey: keys.briefing(gymId, athleteId) })
       void client.invalidateQueries({ queryKey: keys.assignment(gymId, athleteId) })
+      // The workout may already be cached, open in a tab, without these exercises.
+      if (id) void client.invalidateQueries({ queryKey: keys.sessionTree(gymId, id) })
     },
   })
 }
