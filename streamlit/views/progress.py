@@ -35,7 +35,7 @@ _MAX_POINTS = 40
 # Ids per `in_(...)` filter. PostgREST takes the list in the URL, and the
 # gateway refuses a URL past roughly 16 KB — about 400 uuids — so an athlete
 # with a year of history was exactly the athlete whose screen could not load.
-_IN_CHUNK = 100
+_IN_CHUNK = 60
 
 _PERIOD_KEY = "progress_period"
 # {"athlete": id, "day": date}: a day inside the period the coach stepped to. A
@@ -352,7 +352,9 @@ def _muscle_share(
         if not block:
             continue
         exercise_id = canonical.get(block.get("exercise_id") or "", block.get("exercise_id") or "")
-        group_id = primary.get(exercise_id)
+        # The group the coach logged it for (012), as the period above counts it.
+        chosen = block.get("muscle_group_id")
+        group_id = chosen if chosen in group_names else primary.get(exercise_id)
         if not group_id:
             continue
         counts[group_id] = counts.get(group_id, 0) + 1

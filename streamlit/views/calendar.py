@@ -126,10 +126,26 @@ def _start_session(appointment: dict[str, Any], athlete: dict[str, Any]) -> None
     triggers from the JWT and the gym's timezone, and sending them from here
     would be a claim rather than a fact.
     """
+    from views import athletes as athletes_view
+
     client = db.client()
     gym_id = db.gym_id()
     try:
-        rows = (
+        # A workout opened today from the athlete's sheet is the one this slot is
+        # about: a second one splits the day's sets in two (views/programs.py,
+        # same rule). Not when another slot of the day already owns it.
+        today_row = athletes_view._todays_session(gym_id, str(appointment["athlete_id"]))
+        already = bool(today_row) and str(today_row.get("status") or "") == "active" and not (
+            client.table("appointments")
+            .select("id")
+            .eq("gym_id", gym_id)
+            .eq("session_id", today_row["id"])
+            .is_("deleted_at", "null")
+            .limit(1)
+            .execute()
+            .data
+        )
+        rows = [today_row] if already else (
             client.table("sessions")
             .insert({"gym_id": gym_id, "athlete_id": appointment["athlete_id"]})
             .execute()
@@ -168,6 +184,15 @@ def _start_session(appointment: dict[str, Any], athlete: dict[str, Any]) -> None
         failure = "Το ραντεβού είχε ήδη ξεκινήσει από αλλού. Δες την προπόνησή του από τον αθλητή."
     _clear()
     if not linked:
+        if not already:
+            # Started a moment ago for this slot and linked to nothing: left
+            # there, it comes back as an empty unfinished workout.
+            try:
+                client.table("sessions").update(
+                    {"deleted_at": datetime.now(timezone.utc).isoformat()}
+                ).eq("gym_id", gym_id).eq("id", session["id"]).execute()
+            except Exception:
+                pass
         ui.notice(_NOTICE, "error", failure)
         st.rerun()
 
