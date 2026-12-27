@@ -23,6 +23,7 @@ import { formatSet } from '@/domain/format'
 import { matches, normalizeText, sameName } from '@/domain/text'
 import { newId } from '@/data/ids'
 import { createIdbStorage, type OutboxStorage } from '@/data/outbox'
+import { withGymCatalogue } from '@/data/repo/gymCatalogue'
 import { buildSeed, localDateIn, SEED_IDS, type SeedData } from '@/data/repo/seed'
 import type {
   AthleteIdentity,
@@ -78,9 +79,10 @@ import type {
  * Bumped only when the stored shape changes; an older record is discarded and re-seeded.
  * v2 added `muscleGroups` and `exerciseMuscles`: a v1 record has no taxonomy at all, and
  * migrating it in place would leave the demo's 28 exercises unclassified — the exact failure
- * the feature exists to remove.
+ * the feature exists to remove. v3 is the gym's own exercise list: kept, an older record would
+ * go on showing the 28 shared ones.
  */
-const DB_VERSION = 2
+const DB_VERSION = 3
 const DB_KEY = 'trainhub:local:v1'
 
 /** The exercise picker's first screen holds eight rows before it needs a scroll. */
@@ -265,7 +267,7 @@ export function createLocalRepo(
   // the same seed object twice would make resetDemoData() restore the copy it had already
   // edited. The seed is a plain JSON tree, so a round-trip is a complete deep copy.
   const makeSeed = (): SeedData =>
-    JSON.parse(JSON.stringify(options.seed ?? buildSeed())) as SeedData
+    JSON.parse(JSON.stringify(options.seed ?? withGymCatalogue(buildSeed()))) as SeedData
 
   // Every load/save pair runs on this chain. Without it, "add set" and "rename session"
   // fired half a millisecond apart both read the pre-edit gym and the second save wins.
