@@ -435,6 +435,38 @@ def _last_session_section(
 _CALENDAR_KEY = "athlete_calendar"
 
 
+def _athlete_programs(gym_id: str, mine: list[dict[str, Any]], current: dict[str, Any] | None) -> None:
+    from views import log
+    from views import programs as programs_view
+
+    if not mine:
+        return
+    try:
+        catalogue = {str(e["id"]): e for e in log._catalogue(gym_id)}
+    except Exception:
+        catalogue = {}
+    for program in mine:
+        days = program.get("days") or []
+        in_use = current is not None and str(current["id"]) == str(program["id"])
+        label = f"📋 {program.get('name') or ''} · {len(days)} μέρες" + (" · σε χρήση" if in_use else "")
+        with st.expander(label):
+            following = programs_view._following_position(gym_id, program)
+            for day in days:
+                is_next = following is not None and fmt.integer(day.get("position")) == following
+                st.markdown(f"**{fmt.md(programs.day_label(day))}**" + (" — η επόμενη" if is_next else ""))
+                items = day.get("items") or []
+                if not items:
+                    st.caption("Καμία άσκηση ακόμα.")
+                    continue
+                st.markdown("\n".join(
+                    f"- {fmt.md(log._labelled(catalogue.get(str(i.get('exercise_id'))) or {}, str(i.get('equipment') or '')))}"
+                    f" · {fmt.md(programs.target_text(i))}"
+                    for i in items
+                ))
+                if st.button(f"▶ Προπόνηση: {programs.day_label(day)}", key=f"athlete_prog_start_{day['id']}"):
+                    programs_view._start_from_day(gym_id, program, day)
+
+
 def _program_section(gym_id: str, athlete: dict[str, Any]) -> None:
     """The athlete's own programme and what comes next; the owner makes and assigns it.
 
@@ -453,7 +485,7 @@ def _program_section(gym_id: str, athlete: dict[str, Any]) -> None:
     mine = [p for p in found if str(p.get("athlete_id") or "") == athlete_id]
     current = next((p for p in found if row and str(p["id"]) == str(row["program_id"])), None)
     owner = db.is_owner()
-    if not current and not owner:
+    if not current and not owner and not mine:
         return
 
     st.subheader("Πρόγραμμα")
@@ -466,10 +498,15 @@ def _program_section(gym_id: str, athlete: dict[str, Any]) -> None:
             st.caption(f"Επόμενη: {upcoming}")
     elif owner:
         st.caption("Δεν ακολουθεί πρόγραμμα.")
-    if not owner:
-        return
 
     from views import programs as programs_view
+
+    # Every programme of this athlete, kept on their sheet: the ones the owner
+    # wrote and the workouts saved «Ως πρόγραμμα». Read here, and any day starts
+    # as today's workout, for any coach — the forms stay in Προγράμματα.
+    _athlete_programs(gym_id, mine, current)
+    if not owner:
+        return
 
     with st.expander("Νέο πρόγραμμα για τον αθλητή"):
         try:
@@ -508,8 +545,12 @@ def _program_section(gym_id: str, athlete: dict[str, Any]) -> None:
                 ui.notice(_NOTICE, "ok", "Το πρόγραμμα του αθλητή αποθηκεύτηκε.")
                 st.rerun()
         if current and row and st.button("Τέλος προγράμματος", key=f"athlete_prog_end_{athlete_id}"):
-            programs.unassign(gym_id, str(row["id"]))
-            ui.notice(_NOTICE, "ok", "Ο αθλητής δεν ακολουθεί πια πρόγραμμα.")
+            try:
+                programs.unassign(gym_id, str(row["id"]))
+            except Exception as exc:
+                ui.notice(_NOTICE, "error", f"Το πρόγραμμα δεν σταμάτησε: {exc}")
+            else:
+                ui.notice(_NOTICE, "ok", "Ο αθλητής δεν ακολουθεί πια πρόγραμμα.")
             st.rerun()
 
 
@@ -585,8 +626,12 @@ def _share_section(gym_id: str, athlete: dict[str, Any]) -> None:
         row = st.container(horizontal=True)
         row.link_button("✉️ Αποστολή με email", share.mail_link(url, name))
         if row.button("Ακύρωση συνδέσμου", key=f"athlete_share_revoke_{athlete_id}"):
-            share.revoke(gym_id, str(live["token"]))
-            ui.notice(_NOTICE, "ok", "Ο σύνδεσμος ακυρώθηκε· όποιος τον έχει δεν βλέπει πια τίποτα.")
+            try:
+                share.revoke(gym_id, str(live["token"]))
+            except Exception as exc:
+                ui.notice(_NOTICE, "error", f"Ο σύνδεσμος ΔΕΝ ακυρώθηκε, ανοίγει ακόμα: {exc}")
+            else:
+                ui.notice(_NOTICE, "ok", "Ο σύνδεσμος ακυρώθηκε· όποιος τον έχει δεν βλέπει πια τίποτα.")
             st.rerun()
         if share.periods_ready(gym_id):
             with st.popover("Αλλαγή περιόδου", key=f"athlete_share_change_{athlete_id}"):
@@ -594,8 +639,12 @@ def _share_section(gym_id: str, athlete: dict[str, Any]) -> None:
                 st.caption("Ο ίδιος σύνδεσμος, άλλη περίοδος — δεν χρειάζεται να τον ξαναστείλεις.")
                 if st.button("Αποθήκευση περιόδου", key=f"athlete_share_save_{athlete_id}", type="primary",
                              disabled=not period):
-                    share.set_period(gym_id, str(live["token"]), period or {})
-                    ui.notice(_NOTICE, "ok", "Η περίοδος του συνδέσμου άλλαξε.")
+                    try:
+                        share.set_period(gym_id, str(live["token"]), period or {})
+                    except Exception as exc:
+                        ui.notice(_NOTICE, "error", f"Η περίοδος δεν άλλαξε: {exc}")
+                    else:
+                        ui.notice(_NOTICE, "ok", "Η περίοδος του συνδέσμου άλλαξε.")
                     st.rerun()
 
 
@@ -663,6 +712,9 @@ def _history_section(notes: list[dict[str, Any]], names: dict[str, str], tz: Any
             st.caption(fmt.md(meta))
 
 
+_NOTE_TURN = "athletes_note_turn"
+
+
 def _new_note_form(gym_id: str, athlete_id: str) -> None:
     st.subheader("Νέα σημείωση")
     # Said out loud, because a trainer who expects to edit writes half a
@@ -671,14 +723,19 @@ def _new_note_form(gym_id: str, athlete_id: str) -> None:
     # missing feature, it would be a button that fails at the database.
     st.caption("Οι σημειώσεις δεν αλλάζουν. Μια διόρθωση γράφεται ως νέα σημείωση.")
 
-    with st.form("athlete_new_note", clear_on_submit=True):
+    # A new key once a note is in, not clear_on_submit: that emptied the box when
+    # the write failed as well, and the note was gone with the wifi.
+    turn = int(st.session_state.get(_NOTE_TURN) or 0)
+    with st.form("athlete_new_note"):
         body = st.text_area(
             "Σημείωση",
+            key=f"athlete_note_{athlete_id}_{turn}",
             max_chars=500,
             placeholder="Τι πρέπει να ξέρει ο επόμενος προπονητής;",
             label_visibility="collapsed",
         )
-        pinned = st.checkbox("Καρφίτσωμα — εμφανίζεται ως προειδοποίηση στην κορυφή του αθλητή")
+        pinned = st.checkbox("Καρφίτσωμα — εμφανίζεται ως προειδοποίηση στην κορυφή του αθλητή",
+                             key=f"athlete_note_pin_{athlete_id}_{turn}")
         submitted = st.form_submit_button("Καταχώριση", type="primary")
 
     if not submitted:
@@ -703,6 +760,7 @@ def _new_note_form(gym_id: str, athlete_id: str) -> None:
         return
 
     _notes.clear()
+    st.session_state[_NOTE_TURN] = turn + 1
     ui.notice(_NOTICE, "ok", "Η σημείωση καταχωρήθηκε.")
     st.rerun()
 

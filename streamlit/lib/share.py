@@ -147,15 +147,23 @@ def create(gym_id: str, athlete_id: str, period: dict[str, Any] | None = None) -
 
 def set_period(gym_id: str, token: str, period: dict[str, Any]) -> None:
     """Change what an existing link covers. The link itself stays the same."""
-    db.client().table("athlete_shares").update(period).eq("gym_id", gym_id).eq("token", token).execute()
+    rows = (
+        db.client().table("athlete_shares").update(period)
+        .eq("gym_id", gym_id).eq("token", token).execute().data
+    )
     fetch.clear()
+    if not rows:
+        raise RuntimeError("δεν άλλαξε τίποτα στη βάση.")
 
 
 def revoke(gym_id: str, token: str) -> None:
-    db.client().table("athlete_shares").update(
+    rows = db.client().table("athlete_shares").update(
         {"revoked_at": datetime.now(timezone.utc).isoformat()}
-    ).eq("gym_id", gym_id).eq("token", token).execute()
+    ).eq("gym_id", gym_id).eq("token", token).execute().data
     fetch.clear()
+    # «Κανείς δεν βλέπει πια τίποτα» may only be said of a link that is closed.
+    if not rows:
+        raise RuntimeError("δεν άλλαξε τίποτα στη βάση.")
 
 
 @st.cache_data(ttl=60, show_spinner=False)

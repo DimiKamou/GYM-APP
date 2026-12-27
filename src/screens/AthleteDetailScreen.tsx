@@ -128,6 +128,7 @@ export function AthleteDetailScreen() {
   const createSession = useCreateSession()
   const addBlock = useAddBlock()
   const [starting, setStarting] = useState(false)
+  const [startFailed, setStartFailed] = useState(false)
   const [editing, setEditing] = useState(false)
   const [historyView, setHistoryView] = useState<'list' | 'month'>('list')
   const [tab, setTab] = useTabParam(ATHLETE_TABS, 'history')
@@ -193,9 +194,14 @@ export function AthleteDetailScreen() {
   const startSession = async (title: string | null, copyFrom: Uuid | null) => {
     if (!athleteId || starting) return
     setStarting(true)
+    setStartFailed(false)
     try {
       const id = newId()
-      await createSession.mutateAsync({ id, athleteId, title })
+      const state = await createSession.mutateAsync({ id, athleteId, title })
+      if (state === 'failed') {
+        setStartFailed(true)
+        return
+      }
       if (copyFrom) await copyExercises(copyFrom, id)
       navigate(`/log/${id}`)
     } finally {
@@ -213,14 +219,18 @@ export function AthleteDetailScreen() {
     try {
       const tree = await repo.getSessionTree(gymId, fromSessionId)
       const blocks = tree?.blocks ?? []
-      for (let index = 0; index < blocks.length; index++) {
-        await addBlock.mutateAsync({
-          sessionId: intoSessionId,
-          blockId: newId(),
-          exerciseId: blocks[index].exerciseId,
-          position: index,
-        })
-      }
+      await Promise.all(
+        blocks.map((block, index) =>
+          addBlock.mutateAsync({
+            sessionId: intoSessionId,
+            blockId: newId(),
+            exerciseId: block.exerciseId,
+            position: index,
+            // An exercise done on several tools is not the same exercise without its tool.
+            equipment: block.equipment,
+          }),
+        ),
+      )
     } catch {
       // Nothing to tell the coach that the empty log in front of them does not already say.
     }
@@ -290,6 +300,11 @@ export function AthleteDetailScreen() {
           void startSession(briefing.data?.lastSession?.title ?? null, lastSessionId)
         }
       />
+      {startFailed ? (
+        <p role="alert" style={{ margin: 0, color: 'var(--th-danger-ink)', fontSize: 'var(--th-text-sm)' }}>
+          {t('programs.startFailed')}
+        </p>
+      ) : null}
 
       <Tabs
         label={t('insights.tabsLabel')}

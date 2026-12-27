@@ -24,7 +24,17 @@ _OPEN_KEY = "programs_open"
 
 def _restore(payload: dict[str, Any]) -> None:
     gym_id = db.gym_id() or ""
-    programs.restore(gym_id, payload["table"], payload["id"])
+    _attempt("Η επαναφορά δεν έγινε", programs.restore, gym_id, payload["table"], payload["id"])
+
+
+def _attempt(failure: str, write: Any, *args: Any) -> None:
+    """One write, or a sentence saying it did not happen — never a traceback
+    over the programme, and never the success message."""
+    try:
+        write(*args)
+    except Exception as exc:
+        ui.notice(_NOTICE, "error", f"{failure}: {exc}")
+        st.rerun()
 
 
 def _item_line(item: dict[str, Any], catalogue: dict[str, dict[str, Any]], group_names: dict[str, str]) -> str:
@@ -131,8 +141,8 @@ def _program(gym_id: str, program: dict[str, Any], owner: bool, catalogue: dict[
                 line = st.container(horizontal=True, vertical_alignment="center", wrap=False)
                 line.markdown(f"- {fmt.md(_item_line(item, catalogue, group_names))}", width="stretch")
                 if owner and line.button("✕", key=f"prog_del_item_{item['id']}", width=44):
-                    programs.soft_delete(gym_id, "program_items", str(item["id"]))
                     st.session_state[_OPEN_KEY] = program_id
+                    _attempt("Η άσκηση δεν βγήκε", programs.soft_delete, gym_id, "program_items", str(item["id"]))
                     ui.undoable(_NOTICE, "Η άσκηση βγήκε από τη μέρα.",
                                 {"table": "program_items", "id": str(item["id"])})
                     st.rerun()
@@ -147,8 +157,8 @@ def _program(gym_id: str, program: dict[str, Any], owner: bool, catalogue: dict[
                 with st.popover("+ Άσκηση σε αυτή τη μέρα", key=f"prog_add_pop_{day_id}"):
                     _item_form(gym_id, day)
                 if st.button("Αφαίρεση μέρας", key=f"prog_del_day_{day_id}"):
-                    programs.soft_delete(gym_id, "program_days", day_id)
                     st.session_state[_OPEN_KEY] = program_id
+                    _attempt("Η μέρα δεν αφαιρέθηκε", programs.soft_delete, gym_id, "program_days", day_id)
                     ui.undoable(_NOTICE, f"Η {programs.day_label(day)} αφαιρέθηκε.",
                                 {"table": "program_days", "id": day_id})
                     st.rerun()
@@ -159,17 +169,17 @@ def _program(gym_id: str, program: dict[str, Any], owner: bool, catalogue: dict[
         with st.form(f"prog_new_day_{program_id}", clear_on_submit=True):
             name = st.text_input("Νέα μέρα — όνομα (προαιρετικό)", placeholder="π.χ. Πόδια", max_chars=60)
             if st.form_submit_button(f"+ Ημέρα {len(days) + 1}"):
-                programs.add_day(gym_id, program, name or "")
                 st.session_state[_OPEN_KEY] = program_id
+                _attempt("Η μέρα δεν μπήκε", programs.add_day, gym_id, program, name or "")
                 st.rerun()
         with st.form(f"prog_rename_{program_id}"):
             new_name = st.text_input("Όνομα προγράμματος", value=title, max_chars=120)
             if st.form_submit_button("Αποθήκευση ονόματος") and new_name.strip() and new_name.strip() != title:
-                programs.rename_program(gym_id, program_id, new_name)
                 st.session_state[_OPEN_KEY] = program_id
+                _attempt("Το όνομα δεν άλλαξε", programs.rename_program, gym_id, program_id, new_name)
                 st.rerun()
         if st.button("Αφαίρεση προγράμματος", key=f"prog_del_{program_id}"):
-            programs.soft_delete(gym_id, "programs", program_id)
+            _attempt("Το πρόγραμμα δεν αφαιρέθηκε", programs.soft_delete, gym_id, "programs", program_id)
             ui.undoable(_NOTICE, f"Το «{title}» αφαιρέθηκε.", {"table": "programs", "id": program_id})
             st.rerun()
 

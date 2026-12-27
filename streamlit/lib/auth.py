@@ -361,6 +361,23 @@ def _use_refresh_token(token: str | None) -> bool:
     return True
 
 
+def renew() -> bool:
+    """Renew a sign-in about to expire, from a fragment, where gate() does not run.
+
+    True when it did, and then the caller owes a full run: the new cookie is
+    queued here and only gate() writes it. A refusal is left for gate() too —
+    signing out is a screen of its own.
+    """
+    if not st.session_state.get(db.ACCESS_KEY) or not _needs_refresh() or _refresh_on_cooldown():
+        return False
+    try:
+        response = db.client().auth.refresh_session(st.session_state.get(db.REFRESH_KEY) or "")
+    except Exception:
+        st.session_state[_REFRESH_FAILED_KEY] = time.time()
+        return False
+    return _remember(getattr(response, "session", None))
+
+
 def _transient(exc: Exception) -> bool:
     """Did the server actually answer about THIS token, or did something else happen?
 

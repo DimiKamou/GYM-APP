@@ -43,7 +43,7 @@ from typing import Any
 import streamlit as st
 
 from lib import blocks as block_columns
-from lib import db, exercises, fmt, gym, history, nav, programs, recap, ui
+from lib import auth, db, exercises, fmt, gym, history, nav, programs, recap, ui
 from lib import open_workouts
 
 # How far back the "last time" lookup reads. It is a window, not the whole
@@ -550,7 +550,7 @@ def _recent_exercise_ids(gym_id: str, athlete_id: str) -> tuple[tuple[str, str],
     rank_of = {str(row["id"]): rank for rank, row in enumerate(sessions)}
     blocks = (
         client.table("blocks")
-        .select("session_id, exercise_id, position, equipment")
+        .select("id, session_id, exercise_id, position, equipment")
         .eq("gym_id", gym_id)
         .in_("session_id", list(rank_of))
         .is_("deleted_at", "null")
@@ -1164,7 +1164,6 @@ def _repeat_input(block_id: str) -> int:
             min_value=1,
             max_value=_MAX_REPEAT,
             step=1,
-            value=1,
             key=f"log_times_{block_id}",
             help="Πόσες φορές το ίδιο σετ. Άφησέ το 1 για ένα σετ.",
         )
@@ -1191,35 +1190,20 @@ def _note_input(block_id: str) -> str:
     ).strip()
 
 
-def _initial(block_id: str, value: Any) -> dict[str, Any]:
-    """`value=` for a set box, except on a block whose boxes _prime_form fills.
-
-    Streamlit warns on screen when a box is given a value both ways, so a
-    primed block's boxes take theirs from the session state alone.
-    """
-    return {} if f"log_primed_{block_id}" in st.session_state else {"value": value}
-
-
 def _set_form(
-    block_id: str, kind: str, previous: dict[str, Any] | None, small_bar: bool = False
+    block_id: str, kind: str, small_bar: bool = False
 ) -> tuple[dict[str, Any], int] | None:
     """Draw one block's entry form; return (columns to write, how many), or None.
 
     Everything a trainer touches between sets is inside this form, so typing
-    weight and reps and pressing the button is ONE round trip. The boxes start
-    on the previous set's numbers, because the set after a set is usually the
-    same set — and `clear_on_submit` puts them back to the freshly logged values
-    rather than to blank.
+    weight and reps and pressing the button is ONE round trip. What the boxes
+    start on is _prime_form's: not `value=`, and not `clear_on_submit`, which
+    also wiped the kilos of a coach who only forgot the reps.
 
     κιλά and μέτρα are text boxes, not number boxes, for one reason: a Greek
     trainer types "72,5".
     """
-    prev = previous or {}
-
-    # A primed block (_prime_form) refills its own boxes after each set;
-    # clearing them as well raced that refill and left «κιλά» empty.
-    primed = f"log_primed_{block_id}" in st.session_state
-    with st.form(f"log_set_{block_id}", clear_on_submit=not primed):
+    with st.form(f"log_set_{block_id}"):
         note = _note_input(block_id)
 
         if kind == "duration":
@@ -1228,21 +1212,18 @@ def _set_form(
             # always been allowed on a duration set; nothing asked for it.
             held_text = st.text_input(
                 "κιλά (προαιρετικά)",
-                **_initial(block_id, fmt.weight_input_default(prev.get("load_kg"))),
                 placeholder="π.χ. 20",
                 key=f"log_durkg_{block_id}",
             )
             minute_col, second_col, times_col, go_col = st.columns(
                 [3, 3, 2, 4], vertical_alignment="bottom"
             )
-            seconds_before = fmt.integer(prev.get("seconds")) or 0
             with minute_col:
                 minutes = st.number_input(
                     "λεπτά",
                     min_value=0,
                     max_value=1440,
                     step=1,
-                    **_initial(block_id, seconds_before // 60),
                     key=f"log_min_{block_id}",
                 )
             with second_col:
@@ -1251,7 +1232,6 @@ def _set_form(
                     min_value=0,
                     max_value=59,
                     step=5,
-                    **_initial(block_id, seconds_before % 60),
                     key=f"log_sec_{block_id}",
                 )
             with times_col:
@@ -1284,7 +1264,6 @@ def _set_form(
             with meters_col:
                 meters_text = st.text_input(
                     "μέτρα",
-                    value=fmt.weight_input_default(prev.get("meters")),
                     placeholder="2000",
                     key=f"log_m_{block_id}",
                 )
@@ -1313,13 +1292,11 @@ def _set_form(
                     min_value=0,
                     max_value=1000,
                     step=1,
-                    **_initial(block_id, fmt.integer(prev.get("reps")) or 0),
                     key=f"log_bwreps_{block_id}",
                 )
             with extra_col:
                 extra_text = st.text_input(
                     "επιπλέον κιλά",
-                    **_initial(block_id, fmt.weight_input_default(prev.get("load_kg"))),
                     placeholder="0",
                     key=f"log_bwkg_{block_id}",
                 )
@@ -1351,7 +1328,6 @@ def _set_form(
         with kg_col:
             load_text = st.text_input(
                 "κιλά δίσκων" if small_bar else "κιλά",
-                **_initial(block_id, fmt.weight_input_default(prev.get("load_kg"))),
                 placeholder="72,5",
                 key=f"log_kg_{block_id}",
             )
@@ -1361,7 +1337,6 @@ def _set_form(
                 min_value=0,
                 max_value=1000,
                 step=1,
-                **_initial(block_id, fmt.integer(prev.get("reps")) or 0),
                 key=f"log_reps_{block_id}",
             )
         with times_col:
@@ -1932,6 +1907,7 @@ def _block_card(
     today: date,
     newest: bool = True,
     following: str = "",
+    card_key: str = "log_active_card",
 ) -> None:
     block_id = str(block["id"])
 
@@ -1976,16 +1952,17 @@ def _block_card(
     open_now = newest
     # The open card is the one being logged: marked in orange (_ACTIVE_CSS) so
     # it is found at a glance between sets, every other card a single line.
-    with st.container(border=True, key="log_active_card" if open_now else None):
+    with st.container(border=True, key=card_key if open_now else None):
         title_col, fold_col = st.columns([5, 1], vertical_alignment="center")
         title_col.markdown(f"{'### ' if open_now else '**'}{fmt.md(heading)}{'' if open_now else '**'}")
-        if fold_col.button(
+        # No help=: on a touch screen the tooltip stays after the tap, over the
+        # card above.
+        fold_col.button(
             "▾" if open_now else "▸",
             key=f"log_fold_{block_id}",
-            help="Δίπλωσε την άσκηση" if open_now else "Άνοιξε την άσκηση",
-        ):
-            _set_active(session_id, "" if open_now else block_id)
-            st.rerun()
+            on_click=_set_active,
+            args=(session_id, "" if open_now else block_id),
+        )
 
         if not open_now:
             return
@@ -2004,10 +1981,9 @@ def _block_card(
 
         if rows:
             _set_rows(gym_id, session_id, athlete_id, rows, kind, names, session_author)
-            if st.button("✓ Τέλος άσκησης", key=f"log_done_{block_id}"):
-                # On to the next exercise on the sheet, if there is one.
-                _set_active(session_id, following)
-                st.rerun()
+            # On to the next exercise on the sheet, if there is one.
+            st.button("✓ Τέλος άσκησης", key=f"log_done_{block_id}",
+                      on_click=_set_active, args=(session_id, following))
         else:
             st.caption(f"Κανένα σετ ακόμα · {_KIND_LABELS.get(kind, kind)}")
             if kind != "distance":
@@ -2025,11 +2001,8 @@ def _block_card(
         # the same number, while the old day still has one.
         old_sets = (loaded or {}).get("sets") or []
         start = old_sets[len(rows)] if len(rows) < len(old_sets) else (rows[-1] if rows else target)
-        # Past the old day's last set, the set before, as on any block: a
-        # primed block's boxes are reset from here, not from `value=`.
-        if old_sets and start:
-            _prime_form(block_id, len(rows), start)
-        entry = _set_form(block_id, kind, start,
+        _prime_form(block_id, len(rows), kind, start or {})
+        entry = _set_form(block_id, kind,
                           small_bar=str(block.get("equipment") or "") == "small_barbell")
         if entry is None:
             return
@@ -2448,6 +2421,8 @@ def _superset_picker(
                 _add_block(gym_id, session_id, str(exercise["id"]), next_position + offset, tool,
                            superset_id=pair, muscle_group_id=groups[offset] or "")
         except Exception as exc:
+            # The first half may be in already; the screen has to show it.
+            _clear_workout_caches(gym_id, session_id)
             ui.notice(_NOTICE, "error", f"Το super set δεν προστέθηκε: {exc}")
             st.rerun()
         _clear_workout_caches(gym_id, session_id)
@@ -2484,8 +2459,10 @@ def _superset_card(
     if resolved[0] is None or resolved[1] is None or not all(k in ("weight_reps", "bodyweight") for k in kinds):
         # Time or distance in a pair: each half keeps its own form.
         for i, block in enumerate(pair):
+            # Both are open at once, and two containers may not share a key.
             _block_card(gym_id, session_id, athlete_id, block, resolved[i], sets_of.get(str(block["id"]), []),
-                        lasts[i], names, session_author, today, newest=newest, following=following)
+                        lasts[i], names, session_author, today, newest=newest, following=following,
+                        card_key="log_active_card" if i == 0 else "log_active_card_2")
         return
 
     labels = [_labelled(resolved[i], str(b.get("equipment") or "")) for i, b in enumerate(pair)]
@@ -2496,9 +2473,8 @@ def _superset_card(
         title_col, fold_col = st.columns([5, 1], vertical_alignment="center")
         heading = "Super set · " + " + ".join(labels) + (f" · {rounds} γύροι" if rounds else "")
         title_col.markdown(f"{'### ' if open_now else '**'}{fmt.md(heading)}{'' if open_now else '**'}")
-        if fold_col.button("▾" if open_now else "▸", key=f"log_fold_{first_id}"):
-            _set_active(session_id, "" if open_now else first_id)
-            st.rerun()
+        fold_col.button("▾" if open_now else "▸", key=f"log_fold_{first_id}",
+                        on_click=_set_active, args=(session_id, "" if open_now else first_id))
         if not open_now:
             return
 
@@ -2511,26 +2487,30 @@ def _superset_card(
             _block_edit(gym_id, session_id, athlete_id, str(block["id"]), resolved[i], rows, kinds[i],
                         names, session_author, str(block.get("note") or ""), labels[i])
 
-        if any_sets and st.button("✓ Τέλος super set", key=f"log_done_{first_id}"):
-            _set_active(session_id, following)
-            st.rerun()
+        if any_sets:
+            st.button("✓ Τέλος super set", key=f"log_done_{first_id}",
+                      on_click=_set_active, args=(session_id, following))
 
-        with st.form(f"log_ss_{first_id}", clear_on_submit=True):
+        _prime(f"log_primed_ss_{first_id}", f"log_times_{first_id}", {
+            f"log_times_{first_id}": 1,
+            **{f"log_ss_kg_{b['id']}": fmt.weight_input_default((sets_of.get(str(b["id"])) or [{}])[-1].get("load_kg"))
+               for b in pair},
+            **{f"log_ss_reps_{b['id']}": fmt.integer((sets_of.get(str(b["id"])) or [{}])[-1].get("reps")) or 0
+               for b in pair},
+        }, tuple(len(sets_of.get(str(b["id"]), [])) for b in pair))
+        with st.form(f"log_ss_{first_id}"):
             values: list[dict[str, Any]] = []
             problems: list[str] = []
             for i, block in enumerate(pair):
                 block_id = str(block["id"])
-                prev = (sets_of.get(block_id) or [{}])[-1]
                 kg_col, reps_col = st.columns(2)
                 with kg_col:
                     text = st.text_input(
                         f"{labels[i]} · {'επιπλέον κιλά' if kinds[i] == 'bodyweight' else 'κιλά'}",
-                        value=fmt.weight_input_default(prev.get("load_kg")),
                         key=f"log_ss_kg_{block_id}",
                     )
                 with reps_col:
                     reps = st.number_input("επαναλήψεις", min_value=0, max_value=1000, step=1,
-                                           value=fmt.integer(prev.get("reps")) or 0,
                                            key=f"log_ss_reps_{block_id}")
                 typed = (text or "").strip()
                 load = fmt.decimal(typed) if typed else None
@@ -3162,27 +3142,44 @@ def _loaded_of(block_id: str) -> dict[str, Any] | None:
     return value if isinstance(value, dict) else None
 
 
-def _prime_form(block_id: str, done: int, start: dict[str, Any]) -> None:
-    """Put the old day's next set into the boxes, once per set written.
+def _prime(marker: str, drawn: str, boxes: dict[str, Any], done: Any) -> None:
+    """Fill a form's boxes when what they should start on changes, and only then.
 
-    A keyed widget keeps the value it was first drawn with, so passing the next
-    set as `value` changes nothing on screen after the first; writing the
-    boxes' state directly, before they are drawn, does.
+    A keyed box keeps the value it was first drawn with, so a new `value=`
+    changes nothing on screen; writing its state before it is drawn does. Not on
+    every run: that would wipe what the coach typed when a submit is refused.
+    `drawn` is one of the boxes. A folded card takes its boxes' state with it,
+    so without it the card is new and has to be filled again.
     """
-    marker = f"log_primed_{block_id}"
-    if st.session_state.get(marker) == done:
+    state = (done, tuple(boxes.values()))
+    if st.session_state.get(marker) == state and drawn in st.session_state:
         return
-    st.session_state[marker] = done
+    st.session_state[marker] = state
+    for key, value in boxes.items():
+        st.session_state[key] = value
+
+
+def _prime_form(block_id: str, done: int, kind: str, start: dict[str, Any]) -> None:
+    """The next set's numbers into the boxes, once per set written.
+
+    `× σετ` and the comment go back with them: left standing, the ×3 of one set
+    wrote three of the next.
+    """
     load = fmt.weight_input_default(start.get("load_kg"))
     reps = fmt.integer(start.get("reps")) or 0
     seconds = fmt.integer(start.get("seconds")) or 0
-    st.session_state[f"log_kg_{block_id}"] = load
-    st.session_state[f"log_reps_{block_id}"] = reps
-    st.session_state[f"log_bwkg_{block_id}"] = load
-    st.session_state[f"log_bwreps_{block_id}"] = reps
-    st.session_state[f"log_durkg_{block_id}"] = load
-    st.session_state[f"log_min_{block_id}"] = seconds // 60
-    st.session_state[f"log_sec_{block_id}"] = seconds % 60
+    _prime(f"log_primed_{block_id}", f"log_times_{block_id}", {
+        f"log_kg_{block_id}": load,
+        f"log_reps_{block_id}": reps,
+        f"log_bwkg_{block_id}": load,
+        f"log_bwreps_{block_id}": reps,
+        f"log_durkg_{block_id}": load,
+        f"log_min_{block_id}": seconds // 60,
+        f"log_sec_{block_id}": seconds % 60,
+        f"log_m_{block_id}": fmt.weight_input_default(start.get("meters")),
+        f"log_times_{block_id}": 1,
+        f"log_setnote_{block_id}": "",
+    }, (done, kind))
 
 
 def _load_offer(
@@ -3456,62 +3453,76 @@ def _workout(gym_id: str, athlete: dict[str, Any], session: dict[str, Any]) -> N
         (b for b in blocks if planned(b) and len(by_block.get(str(b["id"]), [])) < planned(b)),
         blocks[-1] if blocks else None,
     )
-    # What the coach said wins over the guess: the exercise they just added,
-    # logged into or opened. The guess alone sent a coach who added an exercise
-    # to a loaded workout back to the loaded one after the new one's first set.
-    chosen = _active_choice(session_id)
-    by_id = {str(b["id"]): b for b in blocks}
-    if chosen == _NEWEST:
-        current = blocks[-1] if blocks else None
-        if current is not None:
-            _set_active(session_id, str(current["id"]))
-    elif chosen == "":
-        current = None
-    elif chosen in by_id:
-        current = by_id[chosen]
-    else:
-        current = guess
+    # A fragment: opening or folding an exercise redraws the cards and nothing
+    # else, once. As a full page run, twice per tap, the gym's tablet was left
+    # looking at an open card with nothing in it. Every write still ends in
+    # st.rerun(), which runs the whole page and refreshes what is closed over.
+    @st.fragment
+    def cards() -> None:
+        # A tap in here runs this function alone, past the gate that renews the
+        # sign-in: after an hour on one screen every set was refused.
+        renewed = auth.renew()
+        # What the coach said wins over the guess: the exercise they just added,
+        # logged into or opened. The guess alone sent a coach who added an exercise
+        # to a loaded workout back to the loaded one after the new one's first set.
+        chosen = _active_choice(session_id)
+        by_id = {str(b["id"]): b for b in blocks}
+        if chosen == _NEWEST:
+            current = blocks[-1] if blocks else None
+            if current is not None:
+                _set_active(session_id, str(current["id"]))
+        elif chosen == "":
+            current = None
+        elif chosen in by_id:
+            current = by_id[chosen]
+        else:
+            current = guess
 
-    pairs = block_columns.pairs(blocks)
-    # Each card's head, in order: where «Τέλος άσκησης» goes next.
-    heads: list[str] = []
-    for block in blocks:
-        pair_key = str(block.get("superset_id") or "")
-        head = str(pairs[pair_key][0]["id"]) if pair_key in pairs else str(block["id"])
-        if head not in heads:
-            heads.append(head)
-    following = {head: (heads[i + 1] if i + 1 < len(heads) else "") for i, head in enumerate(heads)}
+        pairs = block_columns.pairs(blocks)
+        # Each card's head, in order: where «Τέλος άσκησης» goes next.
+        heads: list[str] = []
+        for block in blocks:
+            pair_key = str(block.get("superset_id") or "")
+            head = str(pairs[pair_key][0]["id"]) if pair_key in pairs else str(block["id"])
+            if head not in heads:
+                heads.append(head)
+        following = {head: (heads[i + 1] if i + 1 < len(heads) else "") for i, head in enumerate(heads)}
 
-    drawn: set[str] = set()
-    for block in blocks:
-        exercise_id = str(block.get("exercise_id") or "")
-        pair_key = str(block.get("superset_id") or "")
-        if pair_key in pairs:
-            if pair_key in drawn:
+        drawn: set[str] = set()
+        for block in blocks:
+            exercise_id = str(block.get("exercise_id") or "")
+            pair_key = str(block.get("superset_id") or "")
+            if pair_key in pairs:
+                if pair_key in drawn:
+                    continue
+                drawn.add(pair_key)
+                pair = pairs[pair_key][:2]
+                _superset_card(
+                    gym_id, session_id, athlete_id, pair,
+                    [_resolve_exercise(gym_id, catalogue, canonical, str(b.get("exercise_id") or "")) for b in pair],
+                    by_block, [last_of(b) for b in pair], names, session.get("logged_by"), today,
+                    newest=current in pair, following=following.get(str(pair[0]["id"]), ""),
+                )
                 continue
-            drawn.add(pair_key)
-            pair = pairs[pair_key][:2]
-            _superset_card(
-                gym_id, session_id, athlete_id, pair,
-                [_resolve_exercise(gym_id, catalogue, canonical, str(b.get("exercise_id") or "")) for b in pair],
-                by_block, [last_of(b) for b in pair], names, session.get("logged_by"), today,
-                newest=current in pair, following=following.get(str(pair[0]["id"]), ""),
+            _block_card(
+                gym_id,
+                session_id,
+                athlete_id,
+                block,
+                _resolve_exercise(gym_id, catalogue, canonical, exercise_id),
+                by_block.get(str(block["id"]), []),
+                last_of(block),
+                names,
+                session.get("logged_by"),
+                today,
+                newest=block is current,
+                following=following.get(str(block["id"]), ""),
             )
-            continue
-        _block_card(
-            gym_id,
-            session_id,
-            athlete_id,
-            block,
-            _resolve_exercise(gym_id, catalogue, canonical, exercise_id),
-            by_block.get(str(block["id"]), []),
-            last_of(block),
-            names,
-            session.get("logged_by"),
-            today,
-            newest=block is current,
-            following=following.get(str(block["id"]), ""),
-        )
+        if renewed:
+            # Only a full run can hand the browser its new cookie.
+            st.rerun()
+
+    cards()
 
     with recap_slot:
         _recap(gym_id, athlete_id, session, names, today)
@@ -3719,8 +3730,12 @@ def render() -> None:
         return
 
     athlete_id = str(athlete["id"])
-    ui.flush_notice(_NOTICE)
-    ui.flush_undo(_NOTICE, lambda payload: _undo_restore(gym_id, payload), scope=athlete_id)
+    # In a container, so its place is there with or without a message. Drawn bare,
+    # «✓ 80×8» pushed every element one place down: the browser then held the
+    # old open card and a second, still empty one until the run ended.
+    with st.container():
+        ui.flush_notice(_NOTICE)
+        ui.flush_undo(_NOTICE, lambda payload: _undo_restore(gym_id, payload), scope=athlete_id)
 
     finished = st.session_state.get(_FINISHED)
     if isinstance(finished, dict):

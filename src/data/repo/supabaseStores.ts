@@ -13,7 +13,7 @@
 import type { PostgrestError } from '@supabase/supabase-js'
 
 import { supabase } from '@/data/supabase'
-import { num, schemaCaps, str, strOrNull, toBlock, toExercise, toSession, toSet } from '@/data/repo/supabase'
+import { num, rowsForIds, schemaCaps, str, strOrNull, toBlock, toExercise, toSession, toSet } from '@/data/repo/supabase'
 import type {
   NewProgramItemInput,
   ProgramDayTree,
@@ -35,8 +35,13 @@ function rowsOf(answer: { data: unknown; error: PostgrestError | null }): Row[] 
   return (answer.data ?? []) as Row[]
 }
 
-function state(answer: { error: PostgrestError | null }): WriteState {
-  return answer.error ? 'failed' : 'saved'
+/**
+ * An UPDATE that RLS lets through to no row succeeds with nothing written, so the updates ask for
+ * the row back: `data` is then the only evidence. An insert has no such silence and asks for none.
+ */
+function state(answer: { data: unknown; error: PostgrestError | null }): WriteState {
+  if (answer.error) return 'failed'
+  return Array.isArray(answer.data) && answer.data.length === 0 ? 'failed' : 'saved'
 }
 
 /** `(position, id)`, never position alone: two inserts can mint the same one. */
@@ -107,24 +112,32 @@ export function createSupabasePrograms(): ProgramStore {
           .is('deleted_at', null),
       )
       if (programs.length === 0) return []
-      const days = rowsOf(
-        await supabase
-          .from('program_days')
-          .select('id, gym_id, program_id, position, name, created_at, deleted_at, created_by')
-          .eq('gym_id', gymId)
-          .in('program_id', programs.map((p) => str(p.id)))
-          .is('deleted_at', null),
+      const days = await rowsForIds(
+        programs.map((p) => str(p.id)),
+        (ids, from, to) =>
+          supabase
+            .from('program_days')
+            .select('id, gym_id, program_id, position, name, created_at, deleted_at, created_by')
+            .eq('gym_id', gymId)
+            .in('program_id', ids)
+            .is('deleted_at', null)
+            .order('id')
+            .range(from, to),
+        (row) => row,
       )
-      const items = days.length
-        ? rowsOf(
-            await supabase
-              .from('program_items')
-              .select(ITEM_COLS)
-              .eq('gym_id', gymId)
-              .in('day_id', days.map((d) => str(d.id)))
-              .is('deleted_at', null),
-          ).map(toItem)
-        : []
+      const items = await rowsForIds(
+        days.map((d) => str(d.id)),
+        (ids, from, to) =>
+          supabase
+            .from('program_items')
+            .select(ITEM_COLS)
+            .eq('gym_id', gymId)
+            .in('day_id', ids)
+            .is('deleted_at', null)
+            .order('id')
+            .range(from, to),
+        toItem,
+      )
       return programs.map((p): ProgramTree => ({
         id: str(p.id),
         gymId: str(p.gym_id),
@@ -220,7 +233,7 @@ export function createSupabasePrograms(): ProgramStore {
     },
 
     async rename(gymId, programId, name) {
-      return state(await supabase.from('programs').update({ name: name.trim() }).eq('gym_id', gymId).eq('id', programId))
+      return state(await supabase.from('programs').update({ name: name.trim() }).eq('gym_id', gymId).eq('id', programId).select('id'))
     },
 
     async addDay(gymId, program, name) {
@@ -252,15 +265,15 @@ export function createSupabasePrograms(): ProgramStore {
     },
 
     async updateItem(gymId, itemId, patch) {
-      return state(await supabase.from('program_items').update(itemPayload(patch)).eq('gym_id', gymId).eq('id', itemId))
+      return state(await supabase.from('program_items').update(itemPayload(patch)).eq('gym_id', gymId).eq('id', itemId).select('id'))
     },
 
     async remove(gymId, table, id) {
-      return state(await supabase.from(table).update({ deleted_at: new Date().toISOString() }).eq('gym_id', gymId).eq('id', id))
+      return state(await supabase.from(table).update({ deleted_at: new Date().toISOString() }).eq('gym_id', gymId).eq('id', id).select('id'))
     },
 
     async restore(gymId, table, id) {
-      return state(await supabase.from(table).update({ deleted_at: null }).eq('gym_id', gymId).eq('id', id))
+      return state(await supabase.from(table).update({ deleted_at: null }).eq('gym_id', gymId).eq('id', id).select('id'))
     },
 
     async assign(gymId, athleteId, programId, sequence) {
@@ -274,9 +287,14 @@ export function createSupabasePrograms(): ProgramStore {
           .eq('id', current.id)
         if (ended.error) return 'failed'
       }
-      return state(
+      const written = state(
         await supabase.from('athlete_programs').insert({ gym_id: gymId, athlete_id: athleteId, program_id: programId, sequence }),
       )
+      // Two requests, no transaction: without this a refused insert leaves the athlete with none.
+      if (written === 'failed' && current) {
+        await supabase.from('athlete_programs').update({ deleted_at: null }).eq('gym_id', gymId).eq('id', current.id)
+      }
+      return written
     },
 
     async unassign(gymId, assignmentId) {
@@ -285,7 +303,8 @@ export function createSupabasePrograms(): ProgramStore {
           .from('athlete_programs')
           .update({ deleted_at: new Date().toISOString() })
           .eq('gym_id', gymId)
-          .eq('id', assignmentId),
+          .eq('id', assignmentId)
+          .select('id'),
       )
     },
 
@@ -344,12 +363,12 @@ export function createSupabaseShares(): ShareStore {
     },
 
     async setPeriod(gymId, token, period) {
-      return state(await supabase.from('athlete_shares').update(periodPayload(period)).eq('gym_id', gymId).eq('token', token))
+      return state(await supabase.from('athlete_shares').update(periodPayload(period)).eq('gym_id', gymId).eq('token', token).select('token'))
     },
 
     async revoke(gymId, token) {
       return state(
-        await supabase.from('athlete_shares').update({ revoked_at: new Date().toISOString() }).eq('gym_id', gymId).eq('token', token),
+        await supabase.from('athlete_shares').update({ revoked_at: new Date().toISOString() }).eq('gym_id', gymId).eq('token', token).select('token'),
       )
     },
 

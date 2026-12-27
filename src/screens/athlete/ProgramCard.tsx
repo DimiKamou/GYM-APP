@@ -3,10 +3,22 @@ import { useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 
 import { useAuth } from '@/auth/useAuth'
-import { useAssignment, useCapabilities, useNextProgramDay, usePrograms, useProgramWrite } from '@/data/hooks'
-import { parseSequence } from '@/domain/recap'
+import {
+  useAssignment,
+  useCapabilities,
+  useExercises,
+  useNextProgramDay,
+  usePrograms,
+  useProgramWrite,
+  useStartProgramDay,
+} from '@/data/hooks'
+import type { ProgramDayTree, ProgramTree } from '@/data/repo/types'
+import { parseSequence, targetText } from '@/domain/recap'
 import type { Athlete } from '@/domain/types'
+import { currentLocale } from '@/i18n'
 import { Button, Card, Chip, Field, Input } from '@/ui'
+import { exerciseName } from '@/screens/log/ExercisePicker'
+import { todayIn } from '@/screens/calendar/WeekStrip'
 import { dayLabel } from '@/screens/log/StartFrom'
 
 /**
@@ -22,7 +34,10 @@ const muted: CSSProperties = { margin: 0, fontSize: 'var(--th-text-sm)', color: 
 export function ProgramCard({ athlete }: { athlete: Athlete }) {
   const { t } = useTranslation()
   const navigate = useNavigate()
-  const { membership } = useAuth()
+  const { membership, gym } = useAuth()
+  const locale = currentLocale()
+  const exercises = useExercises()
+  const startDay = useStartProgramDay()
   const caps = useCapabilities()
   const programs = usePrograms()
   const assignment = useAssignment(caps.programs ? athlete.id : undefined)
@@ -30,11 +45,29 @@ export function ProgramCard({ athlete }: { athlete: Athlete }) {
   const write = useProgramWrite()
   const [order, setOrder] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+  // The athlete screen has no toast layer; a start that failed says so where it was tapped.
+  const [startFailed, setStartFailed] = useState<string | null>(null)
 
   if (!caps.programs) return null
   const isOwner = membership?.role === 'owner'
   const own = (programs.data ?? []).filter((p) => p.athleteId === athlete.id)
   const current = assignment.data ? own.find((p) => p.id === assignment.data?.programId) : undefined
+
+  // Any coach may start a day: logging is everyone's, the forms are the owner's.
+  async function start(program: ProgramTree, day: ProgramDayTree) {
+    setStartFailed(null)
+    try {
+      const sessionId = await startDay.mutateAsync({
+        program,
+        day,
+        today: todayIn(gym?.timezone ?? ''),
+        title: dayLabel(t('programs.day'), day.position, day.name),
+      })
+      navigate(`/log/${sessionId}`)
+    } catch {
+      setStartFailed(day.id)
+    }
+  }
 
   async function saveOrder(programId: string, text: string) {
     const program = own.find((p) => p.id === programId)
@@ -120,6 +153,60 @@ export function ProgramCard({ athlete }: { athlete: Athlete }) {
           {!isOwner ? <p style={muted}>{t('programs.ownerOnly')}</p> : null}
         </div>
       </Card>
+
+      {/* Every programme of this athlete, kept on their sheet — the owner's and the workouts
+          saved «Ως πρόγραμμα» — day by day, each one tap from a workout. */}
+      {own.map((program) => (
+        <Card key={program.id}>
+          <div data-testid="athlete-program" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <strong>
+              {program.name}
+              {program.id === current?.id ? ` · ${t('programs.inUse')}` : ''}
+            </strong>
+            {program.days.map((day) => {
+              const label = dayLabel(t('programs.day'), day.position, day.name)
+              const isNext = program.id === current?.id && next?.day.id === day.id
+              return (
+                <div key={day.id} style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                  <span style={{ fontWeight: 700, fontSize: 'var(--th-text-sm)' }}>
+                    {label}
+                    {isNext ? ` — ${t('programs.next')}` : ''}
+                  </span>
+                  {day.items.length === 0 ? <p style={muted}>{t('programs.noItems')}</p> : null}
+                  {day.items.map((item) => (
+                    <p key={item.id} className="num" style={{ ...muted, color: 'var(--th-ink)' }}>
+                      {[
+                        exerciseName(exercises.data?.find((e) => e.id === item.exerciseId), locale),
+                        item.equipment ? t(`equipmentTypes.${item.equipment}`) : null,
+                        targetText(item, locale),
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')}
+                    </p>
+                  ))}
+                  {day.items.length > 0 ? (
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      icon="dumbbell"
+                      loading={startDay.isPending && startDay.variables?.day.id === day.id}
+                      disabled={startDay.isPending}
+                      onClick={() => void start(program, day)}
+                    >
+                      {t('programs.startWorkout', { day: label })}
+                    </Button>
+                  ) : null}
+                  {startFailed === day.id ? (
+                    <p role="alert" style={{ ...muted, color: 'var(--th-danger)' }}>
+                      {t('programs.startFailed')}
+                    </p>
+                  ) : null}
+                </div>
+              )
+            })}
+          </div>
+        </Card>
+      ))}
     </section>
   )
 }

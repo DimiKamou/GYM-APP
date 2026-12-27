@@ -27,7 +27,14 @@ import type { PostgrestError } from '@supabase/supabase-js'
 
 import { lastPerformance as lastPerformanceOf } from '@/domain/analytics'
 import { matches, normalizeText, sameName } from '@/domain/text'
-import { createOutbox, createSupabaseTransport, type Outbox, type OutboxEntity } from '@/data/outbox'
+import {
+  createOutbox,
+  createSupabaseTransport,
+  type EnqueueIntent,
+  type Outbox,
+  type OutboxEntity,
+  type OutboxOp,
+} from '@/data/outbox'
 // Type-only, so nothing at runtime points from the repository back up at the hooks layer.
 // The capability cannot live on `Repo`: every method there takes a gym id that the person
 // redeeming an invite does not have yet.
@@ -471,6 +478,66 @@ function first<T>(answer: Answer<unknown[]>, map: (row: Row) => T): T | null {
   return list[0] ?? null
 }
 
+/** PostgREST answers at most this many rows (the project's max-rows) and says nothing about the rest. */
+const PAGE = 1000
+/** Ids travel in the URL, and the gateway refuses one past ~16 KB — about 400 uuids. */
+const IDS_PER_REQUEST = 100
+
+/** Every row of a read, page by page. The query must have a total order or pages overlap. */
+export async function allRows<T>(
+  page: (from: number, to: number) => PromiseLike<Answer<unknown[]>>,
+  map: (row: Row) => T,
+): Promise<T[]> {
+  const out: T[] = []
+  for (;;) {
+    const got = rows(await page(out.length, out.length + PAGE - 1), map)
+    for (const row of got) out.push(row)
+    if (got.length < PAGE) return out
+  }
+}
+
+/** The same read over a long id list, a hundred ids at a time. */
+export async function rowsForIds<T>(
+  ids: readonly Uuid[],
+  page: (chunk: Uuid[], from: number, to: number) => PromiseLike<Answer<unknown[]>>,
+  map: (row: Row) => T,
+): Promise<T[]> {
+  const chunks: Uuid[][] = []
+  for (let at = 0; at < ids.length; at += IDS_PER_REQUEST) chunks.push(ids.slice(at, at + IDS_PER_REQUEST))
+  const parts = await Promise.all(chunks.map((chunk) => allRows((from, to) => page(chunk, from, to), map)))
+  return parts.flat()
+}
+
+/**
+ * The server's rows with this phone's unsent writes on top, so a refetch that beats the outbox
+ * cannot take the set just typed off the screen — a coach who sees it vanish types it twice.
+ */
+export function withPending(
+  stored: readonly Row[],
+  ops: readonly OutboxOp[],
+  entity: OutboxEntity,
+  belongs: (payload: Row) => boolean,
+): Row[] {
+  const byId = new Map(stored.map((row) => [str(row.id), row]))
+  for (const op of ops) {
+    const current = byId.get(op.entityId)
+    if (op.kind === `${entity}.delete`) {
+      if (current) byId.set(op.entityId, { ...current, deleted_at: op.clientAt })
+    } else if (op.kind === `${entity}.upsert`) {
+      if (current) byId.set(op.entityId, { ...current, ...op.payload })
+      else if (belongs(op.payload)) {
+        byId.set(op.entityId, {
+          created_at: op.clientAt,
+          updated_at: op.clientAt,
+          ...op.payload,
+          id: op.entityId,
+        })
+      }
+    }
+  }
+  return [...byId.values()].filter((row) => !row.deleted_at)
+}
+
 /**
  * One outbox per gym, kept for the life of the tab.
  *
@@ -490,17 +557,16 @@ export function outboxFor(gymId: Uuid): Outbox {
   return created
 }
 
+/** How long a write waits for the server before the screen carries on without its answer. */
+const ANSWER_MS = 3_000
+
 /** Every mutation takes this path. The op is durable before the caller is told anything. */
-async function enqueue(
-  gymId: Uuid,
-  entity: OutboxEntity,
-  id: Uuid,
-  payload: Record<string, unknown>,
-): Promise<WriteState> {
+async function send(gymId: Uuid, intent: EnqueueIntent): Promise<WriteState> {
   try {
-    await outboxFor(gymId).enqueue({ entity, action: 'upsert', id, payload })
-    void outboxFor(gymId).drain()
-    return 'queued'
+    const outbox = outboxFor(gymId)
+    const op = await outbox.enqueue(intent)
+    const verdict = await outbox.flush(op.opId, ANSWER_MS)
+    return verdict === 'applied' ? 'saved' : verdict === 'rejected' ? 'failed' : 'queued'
   } catch {
     // The queue itself could not be written — the only case where a coach's input is really
     // gone, and the one the UI must not render as saved.
@@ -508,14 +574,15 @@ async function enqueue(
   }
 }
 
-async function enqueueDelete(gymId: Uuid, entity: OutboxEntity, id: Uuid): Promise<WriteState> {
-  try {
-    await outboxFor(gymId).enqueue({ entity, action: 'delete', id })
-    void outboxFor(gymId).drain()
-    return 'queued'
-  } catch {
-    return 'failed'
-  }
+const enqueue = (gymId: Uuid, entity: OutboxEntity, id: Uuid, payload: Record<string, unknown>) =>
+  send(gymId, { entity, action: 'upsert', id, payload })
+
+const enqueueDelete = (gymId: Uuid, entity: OutboxEntity, id: Uuid) => send(gymId, { entity, action: 'delete', id })
+
+/** `2026-03-09` for an instant, on this phone's calendar. */
+function deviceDay(instant: string): string {
+  const at = new Date(instant)
+  return [at.getFullYear(), at.getMonth() + 1, at.getDate()].map((n) => String(n).padStart(2, '0')).join('-')
 }
 
 /** Drops the keys a patch did not mention, so an omitted field keeps its stored value. */
@@ -538,42 +605,61 @@ async function direct(run: () => Promise<{ error: PostgrestError | null }>): Pro
 
 export function createSupabaseRepo(): Repo & InviteRedeemer & AthleteSide & Stores {
   async function liveSessions(gymId: Uuid, athleteId: Uuid, limit?: number): Promise<Session[]> {
-    let query = supabase
-      .from('sessions')
-      .select(await sessionCols())
-      .eq('gym_id', gymId)
-      .eq('athlete_id', athleteId)
-      .is('deleted_at', null)
-      .order('local_date', { ascending: false })
-      .order('started_at', { ascending: false })
-    if (limit !== undefined) query = query.limit(limit)
-    return rows(await query, toSession)
+    const columns = await sessionCols()
+    const query = () =>
+      supabase
+        .from('sessions')
+        .select(columns)
+        .eq('gym_id', gymId)
+        .eq('athlete_id', athleteId)
+        .is('deleted_at', null)
+        .order('local_date', { ascending: false })
+        .order('started_at', { ascending: false })
+        .order('id', { ascending: false })
+    if (limit !== undefined) return rows(await query().limit(limit), toSession)
+    return allRows((from, to) => query().range(from, to), toSession)
+  }
+
+  async function blockRows(gymId: Uuid, sessionIds: readonly Uuid[]): Promise<Row[]> {
+    if (sessionIds.length === 0) return []
+    const columns = await blockCols()
+    return rowsForIds(
+      sessionIds,
+      (ids, from, to) =>
+        supabase
+          .from('blocks')
+          .select(columns)
+          .eq('gym_id', gymId)
+          .in('session_id', ids)
+          .is('deleted_at', null)
+          .order('id')
+          .range(from, to),
+      (row) => row,
+    )
   }
 
   async function blocksFor(gymId: Uuid, sessionIds: readonly Uuid[]): Promise<Block[]> {
-    if (sessionIds.length === 0) return []
-    return rows(
-      await supabase
-        .from('blocks')
-        .select(await blockCols())
-        .eq('gym_id', gymId)
-        .in('session_id', sessionIds as string[])
-        .is('deleted_at', null),
-      toBlock,
+    return (await blockRows(gymId, sessionIds)).map(toBlock)
+  }
+
+  function setRows(gymId: Uuid, blockIds: readonly Uuid[]): Promise<Row[]> {
+    return rowsForIds(
+      blockIds,
+      (ids, from, to) =>
+        supabase
+          .from('sets')
+          .select(SET_COLS)
+          .eq('gym_id', gymId)
+          .in('block_id', ids)
+          .is('deleted_at', null)
+          .order('id')
+          .range(from, to),
+      (row) => row,
     )
   }
 
   async function setsFor(gymId: Uuid, blockIds: readonly Uuid[]): Promise<WorkoutSet[]> {
-    if (blockIds.length === 0) return []
-    return rows(
-      await supabase
-        .from('sets')
-        .select(SET_COLS)
-        .eq('gym_id', gymId)
-        .in('block_id', blockIds as string[])
-        .is('deleted_at', null),
-      toSet,
-    )
+    return (await setRows(gymId, blockIds)).map(toSet)
   }
 
   async function team(gymId: Uuid): Promise<Membership[]> {
@@ -585,20 +671,27 @@ export function createSupabaseRepo(): Repo & InviteRedeemer & AthleteSide & Stor
 
   async function catalogue(gymId: Uuid): Promise<Exercise[]> {
     // The shared catalogue (`gym_id is null`) plus this gym's own additions, in one round-trip.
-    return rows(
-      await supabase
-        .from('exercises')
-        .select(EXERCISE_COLS)
-        .or(`gym_id.is.null,gym_id.eq.${gymId}`)
-        .is('deleted_at', null),
+    return allRows(
+      (from, to) =>
+        supabase
+          .from('exercises')
+          .select(EXERCISE_COLS)
+          .or(`gym_id.is.null,gym_id.eq.${gymId}`)
+          .is('deleted_at', null)
+          .order('id')
+          .range(from, to),
       toExercise,
     )
   }
 
   async function exercisesByIds(ids: readonly Uuid[]): Promise<Exercise[]> {
-    if (ids.length === 0) return []
     // No deleted filter, on purpose; RLS still limits it to the shared rows and this gym's.
-    return rows(await supabase.from('exercises').select(EXERCISE_COLS).in('id', ids as string[]), toExercise)
+    return rowsForIds(
+      ids,
+      (chunk, from, to) =>
+        supabase.from('exercises').select(EXERCISE_COLS).in('id', chunk).order('id').range(from, to),
+      toExercise,
+    )
   }
 
   /**
@@ -627,12 +720,16 @@ export function createSupabaseRepo(): Repo & InviteRedeemer & AthleteSide & Stor
 
   async function muscleLinks(gymId: Uuid): Promise<ExerciseMuscle[]> {
     // Same two scopes as `catalogue()`: a link between two shared rows carries no gym at all.
-    return rows(
-      await supabase
-        .from('exercise_muscles')
-        .select(EXERCISE_MUSCLE_COLS)
-        .or(`gym_id.is.null,gym_id.eq.${gymId}`)
-        .is('deleted_at', null),
+    return allRows(
+      (from, to) =>
+        supabase
+          .from('exercise_muscles')
+          .select(EXERCISE_MUSCLE_COLS)
+          .or(`gym_id.is.null,gym_id.eq.${gymId}`)
+          .is('deleted_at', null)
+          .order('exercise_id')
+          .order('muscle_group_id')
+          .range(from, to),
       toExerciseMuscle,
     )
   }
@@ -750,15 +847,19 @@ export function createSupabaseRepo(): Repo & InviteRedeemer & AthleteSide & Stor
     },
 
     async listGymSessions(gymId, from) {
-      return rows(
-        await supabase
-          .from('sessions')
-          .select(await sessionCols())
-          .eq('gym_id', gymId)
-          .gte('local_date', from)
-          .is('deleted_at', null)
-          .order('local_date', { ascending: false })
-          .order('started_at', { ascending: false }),
+      const columns = await sessionCols()
+      return allRows(
+        (start, end) =>
+          supabase
+            .from('sessions')
+            .select(columns)
+            .eq('gym_id', gymId)
+            .gte('local_date', from)
+            .is('deleted_at', null)
+            .order('local_date', { ascending: false })
+            .order('started_at', { ascending: false })
+            .order('id', { ascending: false })
+            .range(start, end),
         toSession,
       )
     },
@@ -815,7 +916,10 @@ export function createSupabaseRepo(): Repo & InviteRedeemer & AthleteSide & Stor
     },
 
     async getSessionTree(gymId, sessionId): Promise<SessionTree | null> {
-      const session = first(
+      // Before the reads: an op that lands in between is then on both sides, which merges to the
+      // same row; asked for afterwards it could be on neither.
+      const unsent = await outboxFor(gymId).pending()
+      const found = rows(
         await supabase
           .from('sessions')
           .select(await sessionCols())
@@ -823,12 +927,28 @@ export function createSupabaseRepo(): Repo & InviteRedeemer & AthleteSide & Stor
           .eq('id', sessionId)
           .is('deleted_at', null)
           .limit(1),
-        toSession,
+        (row) => row,
       )
-      if (!session) return null
+      const own = unsent.filter((op) => op.entityId === sessionId)
+      const row = withPending(found, own, 'sessions', (payload) => payload.athlete_id !== undefined)[0]
+      if (!row) return null
+      const session = toSession({
+        ...row,
+        gym_id: gymId,
+        // Server-stamped, so a workout it has not seen yet has none; the phone's own day stands in.
+        local_date: row.local_date ?? deviceDay(str(row.started_at)),
+      })
 
-      const blocks = await blocksFor(gymId, [sessionId])
-      const sets = await setsFor(gymId, blocks.map((b) => b.id))
+      const blocks = withPending(
+        found.length === 0 ? [] : await blockRows(gymId, [sessionId]),
+        unsent,
+        'blocks',
+        (payload) => payload.session_id === sessionId,
+      ).map((block) => toBlock({ ...block, gym_id: gymId }))
+      const blockIds = new Set(blocks.map((b) => b.id))
+      const sets = withPending(await setRows(gymId, [...blockIds]), unsent, 'sets', (payload) =>
+        blockIds.has(str(payload.block_id)),
+      ).map((set) => toSet({ ...set, gym_id: gymId }))
       const byPosition = (a: { position: number; id: Uuid }, b: { position: number; id: Uuid }) =>
         a.position - b.position || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
 
@@ -1123,7 +1243,14 @@ export function createSupabaseRepo(): Repo & InviteRedeemer & AthleteSide & Stor
       // picker no longer shows. Reporting 'queued' for a name the server will refuse means
       // the exercise dead-letters on sync, and every block and set logged under its id goes
       // with it. The catalogue read includes both scopes; only the gym's own rows can collide.
-      const taken = (await catalogue(gymId)).some(
+      let existing: Exercise[]
+      try {
+        existing = await catalogue(gymId)
+      } catch {
+        // No signal, so no way to know the name is free; see above for what a wrong guess costs.
+        return 'failed'
+      }
+      const taken = existing.some(
         (e) => e.gymId === gymId && (sameName(e.nameEl, nameEl) || sameName(e.nameEn, nameEn)),
       )
       if (taken) return 'failed'
@@ -1399,36 +1526,31 @@ export function createSupabaseRepo(): Repo & InviteRedeemer & AthleteSide & Stor
     },
 
     async exportGym(gymId) {
+      // Paged: a backup cut at the server's row limit looks exactly like a whole one.
+      const every = <T>(table: string, columns: string, map: (row: Row) => T, order = ['id']) =>
+        allRows((from, to) => {
+          let query = supabase.from(table).select(columns).eq('gym_id', gymId)
+          for (const column of order) query = query.order(column)
+          return query.range(from, to)
+        }, map)
       const [gym, members, athletes, exercises] = await Promise.all([
         repo.getGym(gymId),
         team(gymId),
-        rows(await supabase.from('athletes').select(ATHLETE_COLS).eq('gym_id', gymId), toAthlete),
-        rows(await supabase.from('exercises').select(EXERCISE_COLS).eq('gym_id', gymId), toExercise),
+        every('athletes', ATHLETE_COLS, toAthlete),
+        every('exercises', EXERCISE_COLS, toExercise),
       ])
       // The gym's own rows only, exactly as with exercises: the shared taxonomy belongs to
       // every gym and to none, so it is not this owner's data to take away.
       const [muscleGroups, exerciseMuscles] = await Promise.all([
-        rows(
-          await supabase.from('muscle_groups').select(MUSCLE_GROUP_COLS).eq('gym_id', gymId),
-          toMuscleGroup,
-        ),
-        rows(
-          await supabase.from('exercise_muscles').select(EXERCISE_MUSCLE_COLS).eq('gym_id', gymId),
-          toExerciseMuscle,
-        ),
+        every('muscle_groups', MUSCLE_GROUP_COLS, toMuscleGroup),
+        every('exercise_muscles', EXERCISE_MUSCLE_COLS, toExerciseMuscle, ['exercise_id', 'muscle_group_id']),
       ])
-      const sessions = rows(
-        await supabase.from('sessions').select(await sessionCols()).eq('gym_id', gymId),
-        toSession,
-      )
-      const [blocks, sets, notes, appointments] = await Promise.all([
-        rows(await supabase.from('blocks').select(await blockCols()).eq('gym_id', gymId), toBlock),
-        rows(await supabase.from('sets').select(SET_COLS).eq('gym_id', gymId), toSet),
-        rows(await supabase.from('notes').select(NOTE_COLS).eq('gym_id', gymId), toNote),
-        rows(
-          await supabase.from('appointments').select(APPOINTMENT_COLS).eq('gym_id', gymId),
-          toAppointment,
-        ),
+      const [sessions, blocks, sets, notes, appointments] = await Promise.all([
+        every('sessions', await sessionCols(), toSession),
+        every('blocks', await blockCols(), toBlock),
+        every('sets', SET_COLS, toSet),
+        every('notes', NOTE_COLS, toNote),
+        every('appointments', APPOINTMENT_COLS, toAppointment),
       ])
       return JSON.stringify(
         {

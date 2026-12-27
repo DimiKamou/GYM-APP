@@ -8,6 +8,7 @@ import { AuthProvider } from '@/auth/AuthProvider'
 import { persistOptions, queryClient } from '@/data/queryClient'
 import { i18n } from '@/i18n'
 import { router } from '@/router'
+import { RefreshAfterSync } from '@/ui/SyncStatus'
 import { UpdateBanner } from '@/ui/UpdateBanner'
 
 /**
@@ -51,6 +52,7 @@ export function App() {
           <AuthProvider>
             <div style={frame}>
               <UpdateBanner />
+              <RefreshAfterSync />
               <RouterProvider router={router} />
             </div>
           </AuthProvider>

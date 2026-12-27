@@ -1,7 +1,9 @@
-import { useCallback, useEffect, useMemo, useState, type CSSProperties } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { useAuth } from '@/auth/useAuth'
+import { keys } from '@/data/keys'
 import { outboxFor } from '@/data/repo/supabase'
 import { useRepoKind } from '@/data/repo/useRepo'
 import type { DeadLetter, DrainReport, OutboxOp, OutboxStatus } from '@/data/outbox'
@@ -160,6 +162,43 @@ function useDefaultSource(kind: RepoKind): SyncSource | null {
  */
 export function useOutboxPending(): number {
   return useOutboxStatus(useDefaultSource(useRepoKind())).pending
+}
+
+/** Sends what this phone still holds and says how much is left, refused writes included. */
+export function useFlushOutbox(): () => Promise<number> {
+  const source = useDefaultSource(useRepoKind())
+  return useCallback(async () => {
+    if (!source) return 0
+    await source.refresh()
+    if (source.status().pending > 0) await source.drain({ force: true }).catch(() => undefined)
+    const { pending, dead } = source.status()
+    return pending + dead
+  }, [source])
+}
+
+/** Longer than a write waits for its own answer (`ANSWER_MS`), so an ordinary save never counts. */
+const OUTAGE_MS = 3_000
+
+/**
+ * Refetches the gym once a queue that had been stuck is empty. The screens refetch when a write
+ * resolves, and one resolved as "queued" refetched a server that had not heard of it yet.
+ */
+export function RefreshAfterSync(): null {
+  const { gym } = useAuth()
+  const gymId = gym?.id ?? null
+  const client = useQueryClient()
+  const pending = useOutboxPending()
+  const since = useRef<number | null>(null)
+  useEffect(() => {
+    if (pending > 0) {
+      since.current ??= Date.now()
+      return
+    }
+    const stuck = since.current !== null && Date.now() - since.current >= OUTAGE_MS
+    since.current = null
+    if (stuck && gymId) void client.invalidateQueries({ queryKey: keys.gym(gymId) })
+  }, [pending, gymId, client])
+  return null
 }
 
 function useOutboxStatus(source: SyncSource | null): OutboxStatus {

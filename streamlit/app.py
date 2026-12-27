@@ -98,12 +98,42 @@ html { font-size: 17px; }
 
 /* The exercise being logged (views/log.py, key log_active_card): one card on
    the screen is open, and it is found at a glance between sets. */
-.st-key-log_active_card {
+.st-key-log_active_card, .st-key-log_active_card_2 {
   border: 3px solid #D9692B !important;
   background: #FFF6EE;
   box-shadow: 0 2px 10px rgba(217, 105, 43, 0.18);
 }
-.st-key-log_active_card h3 { color: #B4501A; margin: 0; }
+.st-key-log_active_card h3, .st-key-log_active_card_2 h3 { color: #B4501A; margin: 0; padding: 0; font-size: 1.25rem; }
+
+/* While a tap is being written, Streamlit fades the whole page and leaves the
+   cards about to change on screen as grey ghosts; on the gym's tablet that read
+   as a frozen app showing yesterday's exercises. Nothing fades: what is on the
+   screen stays readable until it is replaced, and one plain line says the tap
+   was taken. Elements are stale only during a rerun, so the line shows only
+   then, and only if it takes long enough to wonder about. Not «Αποθήκευση…»:
+   opening a card is a rerun too, and saves nothing. */
+[data-stale="true"], [data-stale="true"] * {
+  opacity: 1 !important;
+  transition: none !important;
+  filter: none !important;
+}
+body:has([data-stale="true"])::after {
+  content: "Μια στιγμή…";
+  position: fixed;
+  left: 50%;
+  bottom: 24px;
+  transform: translateX(-50%);
+  z-index: 1000;
+  padding: 10px 18px;
+  border-radius: 999px;
+  background: #2E2A26;
+  color: #FFFFFF;
+  font-size: 1rem;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.25);
+  pointer-events: none;
+  animation: th-wait 0s linear 0.6s both;
+}
+@keyframes th-wait { from { visibility: hidden; } to { visibility: visible; } }
 </style>
 """
 

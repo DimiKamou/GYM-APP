@@ -85,6 +85,9 @@ export const queryClient = new QueryClient({
       // Writes do not go through here. They go through the outbox, which is the only thing
       // that can make a retry idempotent.
       retry: 0,
+      // The default pauses a mutation while the phone is offline, so its function never runs and
+      // the write never reaches the outbox — it sits in memory and dies with the tab.
+      networkMode: 'always',
     },
   },
 })

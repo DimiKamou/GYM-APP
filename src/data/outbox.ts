@@ -119,6 +119,9 @@ export class OutboxTransportError extends Error {
   }
 }
 
+/** What one caller waiting on its own write is told. `waiting`: queued, and no answer yet. */
+export type Verdict = 'applied' | 'rejected' | 'waiting'
+
 export type DrainOutcome =
   | 'idle'
   | 'busy'
@@ -180,7 +183,9 @@ interface OutboxRecord {
 
 const RECORD_VERSION = 1
 const DEFAULT_BATCH_SIZE = 200
-const DEFAULT_MAX_TRIES = 8
+// Enough, with the backoff below, to outlast an hour in a basement whose wifi has no internet:
+// there `navigator.onLine` says yes, so every attempt counts.
+const DEFAULT_MAX_TRIES = 30
 const DEFAULT_BASE_DELAY_MS = 1_000
 const DEFAULT_MAX_DELAY_MS = 5 * 60_000
 /** 25 × 200 ops. A bound, not a limit: it stops a buggy server answer from spinning forever. */
@@ -195,12 +200,17 @@ export function deadLetterKey(gymId: Uuid): string {
 }
 
 /**
+ * One for the tab, not one per storage: `clearOutboxStorage` makes its own, and a wipe that left
+ * the live outbox's copy behind handed one trainer's unsent sets to whoever signed in next.
+ */
+const memory = new Map<string, unknown>()
+
+/**
  * idb-keyval with every call wrapped, falling back to memory. In private mode the accessor
  * itself throws; an outbox that throws on enqueue loses the set the coach just typed, which is
  * strictly worse than an outbox that only survives until the tab closes.
  */
 export function createIdbStorage(): OutboxStorage {
-  const memory = new Map<string, unknown>()
   return {
     async get<T>(key: string): Promise<T | undefined> {
       try {
@@ -275,6 +285,9 @@ export class Outbox {
   /** Every store read-modify-write goes through this chain, so two enqueues cannot interleave. */
   private chain: Promise<unknown> = Promise.resolve()
   private draining = false
+  /** Someone asked for a drain while one was finishing; without it their op waits for the next trigger. */
+  private drainAgain = false
+  private readonly waiters = new Map<Uuid, Array<(verdict: Verdict) => void>>()
   private consecutiveFailures = 0
   private retryAt: number | null = null
   private cancelRetry: (() => void) | null = null
@@ -450,11 +463,15 @@ export class Outbox {
 
   async drain(options: { force?: boolean } = {}): Promise<DrainReport> {
     const force = options.force ?? false
-    if (this.draining) return this.report('busy')
+    if (this.draining) {
+      this.drainAgain = true
+      return this.report('busy')
+    }
     if (!force && !this.isOnline()) return this.report('offline')
     if (!force && this.retryAt !== null && this.now() < this.retryAt) return this.report('backoff')
 
     this.draining = true
+    this.drainAgain = false
     this.cancelScheduledRetry()
     this.emit()
 
@@ -484,6 +501,7 @@ export class Outbox {
             // No retry will change the answer, so the batch goes where a human can see it
             // rather than blocking every op behind it forever.
             await this.serialize(() => this.deadLetter(batch, failure.message, failure.code))
+            for (const op of batch) this.answer(op.opId, 'rejected')
             rejected += batch.length
             outcome = 'failed'
             break
@@ -524,9 +542,38 @@ export class Outbox {
       this.draining = false
       this.lastError = error
       this.emit()
+      if (error !== null) {
+        for (const opId of [...this.waiters.keys()]) this.answer(opId, 'waiting')
+      } else if (this.drainAgain && this.pendingCount > 0) {
+        void this.drain()
+      }
     }
 
     return { ...this.report(outcome), sent, applied, duplicate, rejected, error }
+  }
+
+  /**
+   * Drains, and waits for the server's word on one op — but never longer than `timeoutMs`, and
+   * not at all with no signal. The screens refetch when a write resolves; one that resolved the
+   * moment it was queued sent the refetch racing the write, and the row just typed vanished.
+   */
+  flush(opId: Uuid, timeoutMs: number): Promise<Verdict> {
+    const verdict = new Promise<Verdict>((resolve) => {
+      const cancel = this.schedule(() => this.answer(opId, 'waiting'), timeoutMs)
+      const settle = (value: Verdict) => {
+        cancel()
+        resolve(value)
+      }
+      this.waiters.set(opId, [...(this.waiters.get(opId) ?? []), settle])
+    })
+    void this.drain().then(
+      (report) => {
+        // Busy: the drain in flight carries it, or the one that follows.
+        if (report.outcome !== 'busy') this.answer(opId, 'waiting')
+      },
+      () => this.answer(opId, 'waiting'),
+    )
+    return verdict
   }
 
   /**
@@ -565,6 +612,13 @@ export class Outbox {
   // -------------------------------------------------------------------------
   // Internals
   // -------------------------------------------------------------------------
+
+  private answer(opId: Uuid, verdict: Verdict): void {
+    const waiting = this.waiters.get(opId)
+    if (!waiting) return
+    this.waiters.delete(opId)
+    for (const settle of waiting) settle(verdict)
+  }
 
   /** Runs inside the serialized chain. Bumps `tries` before the send, deliberately. */
   private async takeBatch(): Promise<OutboxOp[]> {
@@ -626,6 +680,8 @@ export class Outbox {
     record.ops = record.ops.filter((op) => !done.has(op.opId) && !failedIds.has(op.opId))
     await this.save(record)
     if (failed.length > 0) await this.appendDead(failed)
+    for (const opId of done) this.answer(opId, 'applied')
+    for (const opId of failedIds) this.answer(opId, 'rejected')
 
     return { applied, duplicate, rejected: failed.length, settled: done.size + failed.length }
   }
@@ -745,23 +801,36 @@ export async function clearOutboxStorage(
   await storage.del(deadLetterKey(gymId))
 }
 
+// Refusals that say nothing about the ops themselves: PostgREST without its database
+// (PGRST000–003), an expired JWT whose refresh is in flight (301, 303), a statement timeout, a
+// server shutting down or starting, a deadlock. The same batch may well succeed next time.
+const TRANSIENT_CODES = new Set([
+  'PGRST000', 'PGRST001', 'PGRST002', 'PGRST003', 'PGRST301', 'PGRST303',
+  '57014', '57P01', '57P02', '57P03', '40001', '40P01',
+])
+
+/**
+ * No code means the request never reached Postgres. postgrest-js reports a dropped connection
+ * as `code: ''`, not as a missing one — reading only `null` as "no code" sent every write made
+ * through a wifi hiccup straight to the dead letters.
+ */
+function isTransient(code: string | null): boolean {
+  return !code || TRANSIENT_CODES.has(code) || /^(08|53)/.test(code)
+}
+
 /**
  * The real transport: one `apply_ops` RPC per batch.
  *
  * The error classification is the interesting part. A network failure has no SQLSTATE and must
  * be retried; a SQLSTATE means the statement reached Postgres and was refused, and replaying
- * it will be refused identically — except for an expired JWT, which is fixed by the refresh
- * that is already in flight.
+ * it will be refused identically — except for the few in TRANSIENT_CODES.
  */
 export function createSupabaseTransport(client: SupabaseClient): OutboxTransport {
   return async (gymId, ops) => {
     const { data, error } = await client.rpc('apply_ops', { p_gym: gymId, p_ops: ops })
     if (error) {
-      const code = error.code ?? null
-      // PGRST301: the JWT expired mid-flight, and the refresh is already in progress.
-      // 57014: statement timeout — the same batch may well succeed on a quieter connection.
-      const retryable = code === null || code === 'PGRST301' || code === '57014'
-      throw new OutboxTransportError(error.message, { permanent: !retryable, code })
+      const code = error.code || null
+      throw new OutboxTransportError(error.message, { permanent: !isTransient(code), code })
     }
     // `apply_ops` returns jsonb, which PostgREST types as `unknown`; the shape is fixed by the
     // migration, not by this cast.

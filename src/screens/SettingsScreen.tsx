@@ -28,7 +28,7 @@ import type {
 import { Button, Card, Field, Icon, Input, Screen, Segmented } from '@/ui'
 import { AccountActions } from '@/screens/account/AccountActions'
 import { Preferences } from '@/screens/account/Preferences'
-import { readBackend, SyncStatus } from '@/ui/SyncStatus'
+import { readBackend, SyncStatus, useFlushOutbox } from '@/ui/SyncStatus'
 
 /**
  * Gym, appearance, language, export, account.
@@ -229,6 +229,16 @@ export function SettingsScreen() {
   const { t } = useTranslation()
   const locale = currentLocale()
   const { membership, user, isDemo, signOut, setDemoPersona } = useAuth()
+  const flushOutbox = useFlushOutbox()
+  const [unsent, setUnsent] = useState(0)
+
+  // Signing out wipes the phone, the queue included. What can still be sent goes first; what
+  // cannot is the coach's to give up, not ours.
+  async function leave(): Promise<void> {
+    const left = await flushOutbox()
+    if (left > 0) setUnsent(left)
+    else await signOut()
+  }
   const repoKind = useRepoKind()
 
   const gym = useGymProfile()
@@ -582,9 +592,19 @@ export function SettingsScreen() {
               <span>{me ? t(`roles.${me.role}`) : '—'}</span>
             </div>
             <p style={mutedText}>{isDemo ? t('settings.accountDemo') : t('settings.signOutHint')}</p>
-            <Button variant="dangerQuiet" icon="offline" onClick={() => void signOut()}>
+            {unsent > 0 ? (
+              <p role="alert" style={{ ...mutedText, color: 'var(--th-danger-ink)' }}>
+                {t('settings.signOutUnsent', { count: unsent })}
+              </p>
+            ) : null}
+            <Button variant="dangerQuiet" icon="offline" onClick={() => void leave()}>
               {t('auth.signOut')}
             </Button>
+            {unsent > 0 ? (
+              <Button variant="dangerQuiet" icon="trash" onClick={() => void signOut()}>
+                {t('settings.signOutAnyway')}
+              </Button>
+            ) : null}
           </div>
         </Card>
         {isDemo ? (
