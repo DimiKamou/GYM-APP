@@ -12,7 +12,7 @@ import { ATHLETE_ACCOUNTS_MISSING } from '@/data/repo/types'
 import { formatDate } from '@/domain/format'
 import { currentLocale } from '@/i18n'
 import type { Athlete } from '@/domain/types'
-import { Button, Card, Field, Input, Sheet } from '@/ui'
+import { Button, Card, Field, Input, QrCode, Sheet } from '@/ui'
 import { publicOrigin } from '@/native/platform'
 
 /**
@@ -23,7 +23,9 @@ import { publicOrigin } from '@/native/platform'
  * app, and the workaround for a broken app is the owner's password.
  *
  * The link is shown ONCE, exactly like a trainer's invite: the server keeps only its hash.
- * "Share" hands it to Viber or WhatsApp directly, which is how it will travel anyway.
+ * "Share" hands it to Viber or WhatsApp directly, which is how it will travel anyway. The QR is
+ * for the athlete standing at the desk; the email opens the owner's own mail app, written, so
+ * the message comes from an address the athlete knows and no mail server is needed.
  *
  * Withdrawing access sits apart from sending a link — nothing destructive within a thumb's
  * width of something routine — and needs no confirm: it deletes nothing, and a new link undoes it.
@@ -52,6 +54,10 @@ function linkFor(secret: string): string {
   const origin = publicOrigin()
   // The fragment, never the query string: a `?invite=` link puts a bearer token in access logs.
   return `${origin}/welcome#invite=${encodeURIComponent(secret)}`
+}
+
+function mailtoFor(to: string, subject: string, body: string): string {
+  return `mailto:${encodeURIComponent(to)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`
 }
 
 export function AthleteAccessCard({ athlete }: { athlete: Athlete }) {
@@ -194,9 +200,23 @@ function AthleteInviteSheet({ athlete, open, onClose }: { athlete: Athlete; open
             <strong>{t('team.inviteShownOnce')}</strong>
           </p>
           <p style={mutedText}>{t('athleteAccess.onceWarning')}</p>
+          <QrCode text={link} label={t('athleteAccess.qr')} />
+          <p style={{ ...mutedText, textAlign: 'center' }}>{t('athleteAccess.qrHint')}</p>
           <Field label={t('team.inviteLink')}>
             <Input value={link} readOnly onFocus={(event) => event.currentTarget.select()} />
           </Field>
+          <a
+            className="th-btn th-btn--md th-btn--secondary th-btn--block th-tap"
+            style={{ textDecoration: 'none' }}
+            // The sheet's own address is only a "to": what BINDS the link is the typed one.
+            href={mailtoFor(
+              email.trim() || athlete.email || '',
+              t('athleteAccess.mailSubject', { brand: t('brand.name') }),
+              t('athleteAccess.mailBody', { name: athlete.fullName, link, brand: t('brand.name') }),
+            )}
+          >
+            {t('athleteAccess.mail')}
+          </a>
           {canShare ? (
             <Button variant="secondary" block icon="share" onClick={() => void share(link)}>
               {t('athleteAccess.share')}
