@@ -328,6 +328,7 @@ export const el = {
     calendar: 'Ημερολόγιο',
     inProgress: 'σε εξέλιξη',
     lastThree: 'Τελευταίες 3 προπονήσεις',
+    moreExercises: '+{{n}} ακόμα',
     nextMonth: 'Επόμενος μήνας',
     previousMonth: 'Προηγούμενος μήνας',
     openDay: 'άνοιγμα της προπόνησης',

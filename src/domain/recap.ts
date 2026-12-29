@@ -121,22 +121,32 @@ export interface RecapContext {
   locale: Locale
 }
 
+export interface RecapEntry {
+  blockId: Uuid
+  superset: boolean
+  group: string | undefined
+  /** «Bench Press · Μπάρα»: kilos without their tool are another number. */
+  name: string
+  /** «3×12 · 60 kg» */
+  sets: string
+}
+
 /**
- * One line per exercise of one workout that had a set done, in workout order. A block naming
+ * One entry per exercise of one workout that had a set done, in workout order. A block naming
  * a folded duplicate reads as the row it was folded into (one hop, as `exercises_guard_merge`
  * guarantees).
  */
-export function workoutLines(
+export function workoutEntries(
   blocks: readonly Block[],
   sets: readonly WorkoutSet[],
   ctx: RecapContext,
-): string[] {
+): RecapEntry[] {
   const pairs = new Map<string, number>()
   for (const block of blocks) if (block.supersetId) pairs.set(block.supersetId, (pairs.get(block.supersetId) ?? 0) + 1)
   const setsOf = new Map<Uuid, WorkoutSet[]>()
   for (const set of sets) setsOf.set(set.blockId, [...(setsOf.get(set.blockId) ?? []), set])
 
-  const lines: string[] = []
+  const entries: RecapEntry[] = []
   for (const block of [...blocks].filter((b) => b.deletedAt === null).sort(byPosition)) {
     const summary = setsSummary(setsOf.get(block.id) ?? [], ctx.locale)
     if (!summary) continue
@@ -152,13 +162,22 @@ export function workoutLines(
     // the misread the column exists to prevent.
     const options = exercise?.equipmentOptions ?? null
     const tool = block.equipment ?? (options && options.length >= 2 ? null : blockEquipment(block, exercise))
-    const parts = [group, ctx.exerciseName(exercise), tool ? ctx.equipmentName(tool) : null, summary].filter(
-      (part): part is string => Boolean(part),
-    )
-    const line = parts.join(' · ')
-    lines.push(block.supersetId && (pairs.get(block.supersetId) ?? 0) >= 2 ? `${WORDS[ctx.locale].superset} · ${line}` : line)
+    entries.push({
+      blockId: block.id,
+      superset: Boolean(block.supersetId && (pairs.get(block.supersetId) ?? 0) >= 2),
+      group,
+      name: [ctx.exerciseName(exercise), tool ? ctx.equipmentName(tool) : null].filter(Boolean).join(' · '),
+      sets: summary,
+    })
   }
-  return lines
+  return entries
+}
+
+/** The same, a line each: «Στήθος · Bench Press · Μπάρα · 3×12 · 60 kg». */
+export function workoutLines(blocks: readonly Block[], sets: readonly WorkoutSet[], ctx: RecapContext): string[] {
+  return workoutEntries(blocks, sets, ctx).map((entry) =>
+    [entry.superset ? WORDS[ctx.locale].superset : null, entry.group, entry.name, entry.sets].filter(Boolean).join(' · '),
+  )
 }
 
 /** What a programme prescribes, the way the owner says it: «3×12 · 60 kg», «3×45 δευτ.». */

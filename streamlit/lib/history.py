@@ -12,12 +12,13 @@ from __future__ import annotations
 
 import calendar as _calendar
 from datetime import date, datetime
+from html import escape
 from typing import Any, Callable
 
 import streamlit as st
 
 from lib import blocks as block_columns
-from lib import db, fmt, recap
+from lib import auth, db, fmt, recap
 from lib.exercises import columns, equipment_of
 
 WORKOUTS = 3
@@ -319,6 +320,49 @@ def workout_box(
                     callback()
 
 
+# Exercises on a card before «+N ακόμα»: the set forms are under the cards, and a
+# long workout in full would push them off a tablet.
+_CARD_LINES = 5
+
+
+def _card_html(workout: dict[str, Any], names: dict[str, str], today: date) -> str:
+    session = workout["session"]
+    day = fmt.parse_local_date(session.get("local_date"))
+    who = fmt.author_of(names, session.get("credited_to") or session.get("logged_by"))
+    title = str(session.get("title") or "").strip()
+    lines = recap.card_lines(workout["blocks"], workout["sets"], workout.get("exercises") or {})
+    parts = [
+        f"<div class='th-wk-day'>{escape(fmt.format_day(day, today) if day else fmt.EMPTY)}</div>",
+        f"<div class='th-wk-who'>{escape(who)}</div>",
+    ]
+    if str(session.get("status") or "") == "active":
+        parts.append("<div class='th-wk-who'>σε εξέλιξη</div>")
+    if title:
+        parts.append(f"<div class='th-wk-who'>{escape(title)}</div>")
+    parts += [
+        f"<div class='th-wk-ex'>{escape(name)}</div><div class='th-wk-sets'>{escape(sets)}</div>"
+        for name, sets in lines[:_CARD_LINES]
+    ]
+    if len(lines) > _CARD_LINES:
+        parts.append(f"<div class='th-wk-who'>+{len(lines) - _CARD_LINES} ακόμα</div>")
+    return "<div class='th-wk'>" + "".join(parts) + "</div>"
+
+
+@st.dialog("Προπόνηση", width="medium")
+def _pop_up(
+    workout: dict[str, Any],
+    names: dict[str, str],
+    today: date,
+    key: str,
+    action: tuple[str, Callable[[], None]] | None,
+) -> None:
+    if action is not None:
+        # Its button writes, and a pop-up is a fragment: no gate has run.
+        auth.renew()
+    workout_box(workout, names, today, key, action, folded_details=False)
+
+
+@st.fragment
 def boxes(
     workouts: list[dict[str, Any]],
     names: dict[str, str],
@@ -326,20 +370,45 @@ def boxes(
     key: str,
     action: Callable[[dict[str, Any]], tuple[str, Callable[[], None]] | None] | None = None,
 ) -> None:
-    """The workouts as small boxes on one row, each popping up with everything in it.
+    """The workouts as tall cards side by side, each opening a pop-up with everything in it.
 
-    Three stacked boxes pushed the set forms a screen down on a phone; three
-    small ones side by side cost one row, and the one the coach wants opens.
+    Side by side so one exercise's kilos are read across three workouts without
+    a tap. A fragment: opening one must not redraw the set forms below it.
     """
-    row = st.container(horizontal=True, wrap=True, gap="small")
-    for n, workout in enumerate(workouts):
-        session = workout["session"]
-        day = fmt.parse_local_date(session.get("local_date"))
-        # Only the day fits three to a phone's row; who and what are one tap away.
-        label = fmt.format_day(day, today) if day else fmt.EMPTY
-        with row.popover(label, key=f"{key}_{n}_pop", width="stretch"):
-            workout_box(workout, names, today, f"{key}_{n}", action(workout) if action else None,
-                        folded_details=False)
+    opened = None
+    with st.container(key=f"{key}_cards", horizontal=True, wrap=False, gap="small"):
+        for n, workout in enumerate(workouts):
+            day = fmt.parse_local_date(workout["session"].get("local_date"))
+            with st.container(key=f"{key}_{n}_card", border=True, height="stretch", gap=None):
+                st.markdown(_card_html(workout, names, today), unsafe_allow_html=True)
+                # Laid over the whole card by the CSS below: the card is the target.
+                if st.button(f"Προπόνηση {fmt.format_day(day, today) if day else ''}".strip(),
+                             key=f"{key}_{n}_open"):
+                    opened = n
+    cards, button = f".st-key-{key}_cards", f"{key}_cards [class*='_open']"
+    st.markdown(
+        "<style>"
+        f"{cards}{{align-items:stretch !important}}"
+        f"{cards} > div,{cards} [class*='_card']{{min-width:0;flex:1 1 0;height:auto}}"
+        f"{cards} [class*='_card']{{position:relative;padding:.6rem;background:rgba(255,255,255,.45)}}"
+        # Streamlit pulls a markdown block up by a paragraph margin: the last
+        # line ran over the card's border.
+        f"{cards} [data-testid='stMarkdownContainer']{{margin-bottom:0 !important}}"
+        f".st-key-{button}{{position:absolute;inset:0;width:100% !important;height:100%}}"
+        f".st-key-{button} *{{width:100%;height:100%;min-height:100%}}"
+        # Transparent, not opacity:0 — the focus ring has to show.
+        f".st-key-{button} button{{background:transparent !important;border-color:transparent;color:transparent !important}}"
+        ".th-wk{font-size:.8rem;line-height:1.3;overflow-wrap:anywhere}"
+        ".th-wk-day{font-size:1rem;font-weight:700}"
+        ".th-wk-who{opacity:.7}"
+        ".th-wk-ex{margin-top:.4rem;opacity:.85}"
+        ".th-wk-sets{font-weight:700}"
+        "</style>",
+        unsafe_allow_html=True,
+    )
+    if opened is not None:
+        workout = workouts[opened]
+        _pop_up(workout, names, today, f"{key}_{opened}", action(workout) if action else None)
 
 
 # ---------------------------------------------------------------------------

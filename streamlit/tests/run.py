@@ -1434,8 +1434,8 @@ def test_the_briefing_names_the_implement() -> None:
     })
     at = open_athlete()
     body = texts(at)
-    check("the top line carries the block's όργανο",
-          "Πιέσεις Στήθους · Αλτήρες · 80×8" in body, body[:800])
+    check("the last workout carries the block's όργανο",
+          "Πιέσεις Στήθους · Αλτήρες | 80×8" in "".join(_cards(at)), str(_cards(at)))
     check("and not the set nobody lifted", "200×1" not in body, body[:800])
 
 
@@ -1865,7 +1865,7 @@ def test_the_app_keeps_working_until_the_sql_is_run() -> None:
 
     at = open_athlete()
     check("the athlete sheet reads its last workout", "δεν φορτώθηκ" not in texts(at)
-          and "Πιέσεις Στήθους · Μπάρα · 80×8" in texts(at), texts(at)[:500])
+          and "Πιέσεις Στήθους · Μπάρα | 80×8" in "".join(_cards(at)), str(_cards(at)) + texts(at)[:300])
     at = open_screen(PROGRESS_DRIVER)
     check("and Πρόοδος reads its history", "δεν φορτώθηκ" not in texts(at)
           and len(at.dataframe) >= 1, texts(at)[:300])
@@ -2032,6 +2032,11 @@ def _lines(at: AppTest) -> list[str]:
     return [re.sub(r"\\(.)", r"\1", str(m.value)).replace("\u00a0", " ") for m in at.markdown]
 
 
+def _cards(at: AppTest) -> list[str]:
+    """Each past-workout card as «28 Αυγ | Γιώργος | Bench Press · Μπάρα | 3×8 · 80 kg», in screen order."""
+    return [re.sub(r"(<[^>]+>)+", " | ", line).strip(" |") for line in _lines(at) if line.startswith("<div class='th-wk'>")]
+
+
 def test_recap_lines_say_sets_reps_and_load() -> None:
     """«3×12 · 60 kg» is sets × reps, then the load — the owner's own words."""
     from lib import recap as real
@@ -2072,8 +2077,8 @@ def test_recap_lines_say_sets_reps_and_load() -> None:
                               row(1, None, None, kind="distance", meters="2040")])
     check("and so are two distances that print the same", got == "2×2,0 χλμ", got)
     check("a block whose exercise was not read still names its tool",
-          "Μπάρα" in real.block_line(None, {"equipment": "barbell"}, [row(0, "80", 8)]),
-          real.block_line(None, {"equipment": "barbell"}, [row(0, "80", 8)]))
+          "Μπάρα" in real.block_parts(None, {"equipment": "barbell"}, [row(0, "80", 8)])[0],
+          str(real.block_parts(None, {"equipment": "barbell"}, [row(0, "80", 8)])))
 
 
 def test_recap_periods_are_calendar_weeks_and_months() -> None:
@@ -2164,27 +2169,33 @@ def test_the_log_opens_with_the_last_three_workouts() -> None:
     lines = _lines(at)
     check("the section names how many, always on screen",
           "**Οι 3 τελευταίες προπονήσεις**" in lines, str(lines[:6]))
-    check("each workout is a small box that pops up",
-          # Three workouts, «+ Αθλητής» and «📅 Άλλη μέρα» above the log; an
-          # empty workout has nothing to save «📋 Ως πρόγραμμα».
-          len(at.get("popover")) == 5,
-          str(len(at.get("popover"))))
-
-    headings = [line for line in lines if line.startswith("**") and " · " in line]
-    order = [h for h in headings if any(d in h for d in ("28 Αυγ", "25 Αυγ", "20 Αυγ", "18 Αυγ", "29 Αυγ"))]
+    cards = _cards(at)
     check("the three are newest first, each with its day and coach",
-          order[:3] == ["**Παρασκευή 28 Αυγ · Γιώργος**", "**Τρίτη 25 Αυγ · Δημήτρης**",
-                        "**Πέμπτη 20 Αυγ · Γιώργος**"], str(order))
-    check("the fourth is not shown", not any("18 Αυγ" in h for h in headings), str(headings))
-    check("an empty workout is skipped, not shown blank",
-          not any("29 Αυγ" in h for h in headings), str(headings))
-    body = "\n".join(lines)
-    check("the line the owner asked for",
-          "- Στήθος · Incline Bench Press · Μπάρα · 60×12, 60×12, 60×12, 70×8" in body, body[:900])
-    check("every exercise of that workout, in order",
-          "- Πλάτη · Κωπηλατική · Αλτήρες · 3×10 · 40 kg" in body, body[:900])
-    check("bodyweight work as sets × reps", "- Πλάτη · Έλξεις · Σωματικό βάρος · 3×8" in body, body[:900])
-    check("the set nobody lifted is not in it", "200" not in body, body[:900])
+          [card.split(" | ")[:2] for card in cards]
+          == [["28 Αυγ", "Γιώργος"], ["25 Αυγ", "Δημήτρης"], ["20 Αυγ", "Γιώργος"]], str(cards))
+    check("every exercise of that workout, in order, and not the set nobody lifted",
+          cards[0].split(" | ")[2:] == ["Incline Bench Press · Μπάρα", "60×12, 60×12, 60×12, 70×8",
+                                        "Κωπηλατική · Αλτήρες", "3×10 · 40 kg"], str(cards[:1]))
+    check("bodyweight work as sets × reps", cards[2].endswith("Έλξεις · Σωματικό βάρος | 3×8"), str(cards[2:]))
+    check("no workout is open before a tap", not any("Παρασκευή 28 Αυγ" in line for line in lines), str(lines[:8]))
+
+    press(at, "log_recap_0_open")
+    body = "\n".join(_lines(at))
+    check("a tap pops up the whole workout", "**Παρασκευή 28 Αυγ · Γιώργος**" in body and "\n4. 70×8" in body,
+          body[-900:])
+    check("with the line the owner asked for",
+          "- Στήθος · Incline Bench Press · Μπάρα · 60×12, 60×12, 60×12, 70×8" in body, body[-900:])
+    check("the set nobody lifted is not in it", "200" not in "".join(_cards(at)) and "200×1" not in body, body[-900:])
+
+
+def test_a_long_workout_does_not_stretch_its_card() -> None:
+    state.reset()
+    _past_workout("p28", "2026-08-28", [("e-bar", "barbell", [("70.00", 10, True)])] * 7)
+    at = open_log()
+    card = _cards(at)[0]
+    check("five exercises, then how many more", card.count("70×10") == 5 and card.endswith("+2 ακόμα"), card)
+    press(at, "log_recap_0_open")
+    check("all seven in the pop-up", "\n".join(_lines(at)).count("1. 70×10") == 7, "\n".join(_lines(at))[-600:])
 
 
 def test_the_recap_stays_on_top_once_the_workout_has_an_exercise() -> None:
@@ -2199,8 +2210,7 @@ def test_the_recap_stays_on_top_once_the_workout_has_an_exercise() -> None:
     lines = _lines(at)
     check("one past workout is named in the singular", "**Η προηγούμενη προπόνηση**" in lines, str(lines[:6]))
     check("and it is still on screen with an exercise in today's workout",
-          "- Πλάτη · Κωπηλατική · Αλτήρες · 35×12" in lines[3:6] or any(
-              "Κωπηλατική · Αλτήρες · 35×12" in line for line in lines), str(lines[:8]))
+          _cards(at) == ["25 Αυγ | Δημήτρης | Κωπηλατική · Αλτήρες | 35×12"], str(_cards(at)))
 
     # And logging a set does not read the history again: nothing before this
     # workout changed.
@@ -2221,9 +2231,8 @@ def test_a_reopened_workout_does_not_summarise_the_ones_after_it() -> None:
         row["status"] = "active"
     _past_workout("p20", "2026-08-20", [("e-bar", "barbell", [("70.00", 10, True)])])
     at = open_log(session_id=state.LAST_SESSION)
-    body = "\n".join(_lines(at))
-    check("the workout before it is shown", "Πέμπτη 20 Αυγ" in body, body[:600])
-    check("the one after it is not", "1 Σεπ ·" not in body.replace("Σε εξέλιξη", ""), body[:600])
+    check("the workout before it is shown, the one after it is not",
+          [card.split(" | ")[0] for card in _cards(at)] == ["20 Αυγ"], str(_cards(at)))
 
 
 def test_a_workout_reopened_from_long_ago_still_gets_its_three() -> None:
@@ -2239,9 +2248,8 @@ def test_a_workout_reopened_from_long_ago_still_gets_its_three() -> None:
         _past_workout(f"after{n}", f"2026-09-{n + 2:02d}", [("e-db", "dumbbell", [("40.00", 10, True)])])
     at = open_log(session_id=state.LAST_SESSION)
     check("the three before it", "**Οι 3 τελευταίες προπονήσεις**" in _lines(at), str(_lines(at)[:5]))
-    body = "\n".join(_lines(at))
-    check("and none after it", "Σεπ" not in body.split("Σε εξέλιξη")[-1].replace("Σε εξέλιξη", ""),
-          body[:600])
+    check("and none after it", [card.split(" | ")[0] for card in _cards(at)] == ["13 Αυγ", "12 Αυγ", "11 Αυγ"],
+          str(_cards(at)))
 
 
 def test_the_recap_sits_above_the_set_forms() -> None:
@@ -2255,7 +2263,7 @@ def test_the_recap_sits_above_the_set_forms() -> None:
     })
     at = open_log()
     lines = _lines(at)
-    recap_at = next((i for i, line in enumerate(lines) if "Τρίτη 25 Αυγ" in line), -1)
+    recap_at = next((i for i, line in enumerate(lines) if "th-wk-day'>25 Αυγ" in line), -1)
     card_at = next((i for i, line in enumerate(lines) if "Πιέσεις Στήθους · Μπάρα · 1 σετ" in line), -1)
     check("the last workouts come before today's first exercise", -1 < recap_at < card_at,
           f"{recap_at} {card_at}")
@@ -2275,17 +2283,15 @@ def test_the_recap_survives_its_lookups_failing() -> None:
     fake_supabase.FAIL_ONCE[:] = ["select:exercise_muscles"]
     at = open_log()
     fake_supabase.FAIL_ONCE[:] = []
-    body = "\n".join(_lines(at))
-    check("a failed muscle-group read keeps the workouts, without the group",
-          "- Κωπηλατική · Αλτήρες · 35×12" in body, body[:600])
+    check("a failed muscle-group read keeps the workouts",
+          "Κωπηλατική · Αλτήρες | 35×12" in "".join(_cards(at)), str(_cards(at)))
 
     st.cache_data.clear()
     fake_supabase.FAIL_ONCE[:] = ["select:exercises"]
     at = open_log()
     fake_supabase.FAIL_ONCE[:] = []
-    body = "\n".join(_lines(at))
     check("a failed catalogue read still names the workouts: they read their own names",
-          "Κωπηλατική · Αλτήρες · 35×12" in body, body[:600])
+          "Κωπηλατική · Αλτήρες | 35×12" in "".join(_cards(at)), str(_cards(at)))
 
 
 def test_no_past_workout_no_section() -> None:
@@ -2568,12 +2574,17 @@ def test_the_athlete_sheet_shows_the_last_three_and_a_calendar() -> None:
                   coach=state.TRAINER)
     _past_workout("p22", "2026-08-22", [("e-db", "dumbbell", [("40.00", 10, True)] * 3)])
     at = open_athlete()
+    cards = _cards(at)
+    check("the newest three, side by side, each with its day and coach",
+          [card.split(" | ")[:2] for card in cards]
+          == [["1 Σεπ", "Δημήτρης"], ["22 Αυγ", "Δημήτρης"], ["20 Αυγ", "Γιώργος"]], str(cards))
+    check("the open one says so", "σε εξέλιξη" in cards[0] and "σε εξέλιξη" not in cards[1], str(cards))
+    check("a pyramid set by set", "Incline Bench Press · Μπάρα | 60×12, 65×10, 70×8" in cards[2], str(cards))
+    check("nothing is open before a tap", not any(b.key == "athlete_recent_1_action" for b in at.button))
+    press(at, "athlete_recent_1_open")
     body = "\n".join(_lines(at))
-    check("the newest three, each a box with its day and coach",
-          "**Τρίτη 1 Σεπ · Δημήτρης · σε εξέλιξη**" in body and "**Σάββατο 22 Αυγ · Δημήτρης**" in body
-          and "**Πέμπτη 20 Αυγ · Γιώργος**" in body and "18 Αυγ" not in body, body[:900])
-    check("a pyramid set by set", "Incline Bench Press · Μπάρα · 60×12, 65×10, 70×8" in body, body[:900])
-    check("each is a small box that pops up", len(at.get("popover")) == 3, str(len(at.get("popover"))))
+    check("a tap pops up that workout, set by set", "**Σάββατο 22 Αυγ · Δημήτρης**" in body and "\n3. 40×10" in body,
+          body[:900])
     check("and can be opened to correct it",
           any(b.key == "athlete_recent_1_action" for b in at.button), str([b.key for b in at.button]))
 
