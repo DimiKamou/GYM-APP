@@ -279,6 +279,35 @@ describe('starting from somewhere', () => {
   })
 })
 
+describe('the last three workouts', () => {
+  it('are cards with the kilos on them, each opening the whole workout', async () => {
+    const bench = (await repo.listExercises(GYM)).find((e) => e.nameEn === 'Bench Press')
+    if (!bench) throw new Error('no bench in the seed')
+    const id = newId()
+    await repo.createSession(GYM, { id, athleteId: NIKOS, startedAt: `${TODAY}T06:00:00Z` })
+    for (let i = 0; i < 6; i++) {
+      const blockId = newId()
+      await repo.addBlock(GYM, id, blockId, bench.id, i)
+      await repo.addSet(GYM, { id: newId(), blockId, kind: 'weight_reps', position: 0, loadKg: 70 + i, reps: 6 })
+    }
+    await repo.finishSession(GYM, id)
+
+    const host = renderLog(await newSession())
+    await settle()
+    const row = host.querySelector(`section[aria-label="${i18n.t('history.lastThree')}"]`)
+    const cards = Array.from(row?.querySelectorAll<HTMLElement>('button') ?? [])
+    expect(cards).toHaveLength(3)
+    expect(textOf(cards[0])).toMatch(/^30 ΑυγΔημήτρης/)
+    expect(textOf(cards[0])).toContain('Bench Press')
+    expect(textOf(cards[0])).toContain('74×6')
+    expect(textOf(cards[0])).not.toContain('75×6')
+    expect(textOf(cards[0])).toContain('+1 ακόμα')
+
+    await click(cards[0])
+    expect(textOf(document.querySelector('.th-sheet'))).toContain('75×6')
+  })
+})
+
 describe('last time', () => {
   it('says how many workouts in a row stayed at the same kilos', async () => {
     const bench = (await repo.listExercises(GYM)).find((e) => e.nameEn === 'Bench Press')

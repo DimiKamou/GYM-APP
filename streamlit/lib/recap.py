@@ -167,13 +167,10 @@ def primary_groups(
     return out
 
 
-def block_line(
-    exercise: dict[str, Any] | None,
-    block: dict[str, Any],
-    rows: list[dict[str, Any]],
-    group: str = "",
-) -> str:
-    """«Στήθος · Bench Press · Μπάρα · 3×12 · 60 kg», or "" for a block with nothing done.
+def block_parts(
+    exercise: dict[str, Any] | None, block: dict[str, Any], rows: list[dict[str, Any]]
+) -> tuple[str, str] | None:
+    """(«Bench Press · Μπάρα», «3×12 · 60 kg»), or None for a block with nothing done.
 
     The όργανο is the block's own, else what the exercise fixes; for an
     exercise that offers a choice and a block that never said, nothing — a
@@ -181,16 +178,12 @@ def block_line(
     """
     sets = sets_summary(rows)
     if not sets:
-        return ""
-    parts = [group] if group else []
-    parts.append(fmt.exercise_name(exercise))
+        return None
+    name = fmt.exercise_name(exercise)
     # The block's own record of the tool stands even when its exercise row could
     # not be read: «— · Μπάρα · 1×8 · 80 kg» still says what the bar held.
     gear = equipment_of(exercise, str(block.get("equipment") or ""))
-    if gear:
-        parts.append(gear)
-    parts.append(sets)
-    return " · ".join(parts)
+    return (f"{name} · {gear}" if gear else name), sets
 
 
 def workout_lines(
@@ -219,20 +212,42 @@ def workout_lines(
     lines: list[str] = []
     for block in _ordered(blocks):
         raw_id = str(block.get("exercise_id") or "")
-        exercise = exercises_by_id.get(raw_id)
-        target = str((exercise or {}).get("merged_into_id") or "")
-        if target and target in exercises_by_id:
-            exercise = exercises_by_id[target]
+        exercise = _resolved(exercises_by_id, raw_id)
         exercise_id = str((exercise or {}).get("id") or raw_id)
         group = (group_names or {}).get(str(block.get("muscle_group_id") or ""), "") or (
             groups_by_exercise.get(exercise_id) or groups_by_exercise.get(raw_id, "")
         )
-        line = block_line(exercise, block, by_block.get(str(block.get("id") or ""), []), group)
-        if line and paired.get(str(block.get("superset_id") or ""), 0) >= 2:
+        parts = block_parts(exercise, block, by_block.get(str(block.get("id") or ""), []))
+        if parts is None:
+            continue
+        line = " · ".join([group, *parts] if group else parts)
+        if paired.get(str(block.get("superset_id") or ""), 0) >= 2:
             line = f"Super set · {line}"
-        if line:
-            lines.append(line)
+        lines.append(line)
     return lines
+
+
+def _resolved(exercises_by_id: dict[str, dict[str, Any]], raw_id: str) -> dict[str, Any] | None:
+    exercise = exercises_by_id.get(raw_id)
+    target = str((exercise or {}).get("merged_into_id") or "")
+    return exercises_by_id.get(target) or exercise
+
+
+def card_lines(
+    blocks: list[dict[str, Any]],
+    sets: list[dict[str, Any]],
+    exercises_by_id: dict[str, dict[str, Any]],
+) -> list[tuple[str, str]]:
+    """The same workout for a narrow card: per exercise its name with the tool, and its sets."""
+    by_block: dict[str, list[dict[str, Any]]] = {}
+    for row in sets:
+        by_block.setdefault(str(row.get("block_id") or ""), []).append(row)
+    found = (
+        block_parts(_resolved(exercises_by_id, str(block.get("exercise_id") or "")), block,
+                    by_block.get(str(block.get("id") or ""), []))
+        for block in _ordered(blocks)
+    )
+    return [parts for parts in found if parts]
 
 
 def workout_heading(session: dict[str, Any], names: dict[str, str], today: date) -> str:
