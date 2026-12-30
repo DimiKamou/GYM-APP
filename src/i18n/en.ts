@@ -35,6 +35,8 @@ export const en: Translation = {
     save: 'Save',
     saved: 'Auto-saved',
     search: 'Search',
+    showPassword: 'Show password',
+    hidePassword: 'Hide password',
     time: 'Time',
     unassigned: 'Unassigned',
     undo: 'Undo',
