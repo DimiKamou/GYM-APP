@@ -1,8 +1,12 @@
 import {
   forwardRef,
+  useState,
   type InputHTMLAttributes,
   type TextareaHTMLAttributes,
 } from 'react'
+import { useTranslation } from 'react-i18next'
+
+import { Icon } from '@/ui/Icon'
 
 /**
  * Text entry.
@@ -15,6 +19,9 @@ import {
  *
  * The 16px floor on font-size lives in reset.css. Below it, iOS zooms the viewport on focus and
  * never zooms back out, which leaves the trainer scrolled sideways for the rest of the session.
+ *
+ * `type="password"` carries its own show/hide button: these passwords are handed over by the
+ * owner and typed on a phone, where a wrong letter is invisible and reads as a wrong account.
  */
 
 export interface InputProps extends InputHTMLAttributes<HTMLInputElement> {
@@ -25,14 +32,34 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(function Input(
   { invalid, className, type = 'text', ...rest },
   ref,
 ) {
-  return (
+  const { t } = useTranslation()
+  const [shown, setShown] = useState(false)
+  const secret = type === 'password'
+  const input = (
     <input
       {...rest}
       ref={ref}
-      type={type}
-      className={`th-input ${className ?? ''}`.trim()}
+      type={secret && shown ? 'text' : type}
+      // Once shown it is plain text to the phone's keyboard, which would "correct" the password.
+      {...(secret ? { autoCapitalize: 'none', autoCorrect: 'off', spellCheck: false } : null)}
+      className={`th-input ${secret ? 'th-input--secret ' : ''}${className ?? ''}`.trim()}
       aria-invalid={invalid || rest['aria-invalid'] || undefined}
     />
+  )
+  if (!secret) return input
+  return (
+    <span className="th-secret">
+      {input}
+      <button
+        type="button"
+        className="th-secret__eye th-tap"
+        aria-label={t(shown ? 'common.hidePassword' : 'common.showPassword')}
+        disabled={rest.disabled}
+        onClick={() => setShown(!shown)}
+      >
+        <Icon name={shown ? 'eyeOff' : 'eye'} />
+      </button>
+    </span>
   )
 })
 

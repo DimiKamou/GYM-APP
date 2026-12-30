@@ -294,6 +294,22 @@
   border-color: var(--th-danger);
 }
 
+.th-secret {
+  position: relative;
+  display: block;
+}
+
+.th-input--secret {
+  padding-right: 52px;
+}
+
+.th-secret__eye {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  color: var(--th-muted);
+}
+
 .th-input--area {
   min-height: 96px;
   padding: 12px 14px;

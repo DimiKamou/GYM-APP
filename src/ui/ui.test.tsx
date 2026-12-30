@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { i18n } from '@/i18n'
 import { Icon, ICON_NAMES } from '@/ui/Icon'
+import { Input } from '@/ui/Input'
 import { Keypad } from '@/ui/Keypad'
 import { afterSheetClosed, Sheet } from '@/ui/Sheet'
 import { SwipeRow } from '@/ui/SwipeRow'
@@ -428,5 +429,23 @@ describe('Icon', () => {
       act(() => isolated.unmount())
       host.remove()
     }
+  })
+})
+
+describe('a password box', () => {
+  it('shows what was typed and hides it again, without losing it or submitting the form', () => {
+    const submit = vi.fn()
+    const host = render(
+      <form onSubmit={submit}>
+        <Input type="password" defaultValue="Kodikos-1" />
+      </form>,
+    )
+    const box = host.querySelector('input') as HTMLInputElement
+    expect(box.type).toBe('password')
+    click(byLabel(host, i18n.t('common.showPassword')))
+    expect([box.type, box.value]).toEqual(['text', 'Kodikos-1'])
+    click(byLabel(host, i18n.t('common.hidePassword')))
+    expect([box.type, box.value]).toEqual(['password', 'Kodikos-1'])
+    expect(submit).not.toHaveBeenCalled()
   })
 })

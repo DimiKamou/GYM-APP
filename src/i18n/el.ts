@@ -55,6 +55,8 @@ export const el = {
     save: 'Αποθήκευση',
     saved: 'Αυτόματη αποθήκευση',
     search: 'Αναζήτηση',
+    showPassword: 'Εμφάνιση κωδικού',
+    hidePassword: 'Απόκρυψη κωδικού',
     time: 'Ώρα',
     unassigned: 'Χωρίς ανάθεση',
     undo: 'Αναίρεση',

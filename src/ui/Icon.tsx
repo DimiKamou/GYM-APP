@@ -37,6 +37,8 @@ export type IconName =
   | 'copy'
   | 'share'
   | 'download'
+  | 'eye'
+  | 'eyeOff'
   // objects and states
   | 'clock'
   | 'timer'
@@ -127,6 +129,19 @@ const PATHS: Record<IconName, ReactElement> = {
     <>
       <path d="M4 9h9.5a5.5 5.5 0 0 1 0 11H8" />
       <path d="M7.5 5L3.5 9l4 4" />
+    </>
+  ),
+  eye: (
+    <>
+      <path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z" />
+      <circle cx="12" cy="12" r="2.8" />
+    </>
+  ),
+  eyeOff: (
+    <>
+      <path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z" />
+      <circle cx="12" cy="12" r="2.8" />
+      <path d="M4.5 4.5l15 15" />
     </>
   ),
   copy: (
