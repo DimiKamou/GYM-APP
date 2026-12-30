@@ -2,6 +2,7 @@ import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 
 import { App } from '@/App'
+import { captureInstallPrompt } from '@/pwa/install'
 import { registerServiceWorker } from '@/pwa/serviceWorker'
 import { registerLiveUpdates } from '@/native/liveUpdate'
 import { registerNativeLinks } from '@/native/links'
@@ -16,6 +17,9 @@ import '@/styles/tokens.css'
 
 const rootEl = document.getElementById('root')
 if (!rootEl) throw new Error('#root is missing from index.html')
+
+// Before the first render: the browser offers the install once, and early.
+captureInstallPrompt()
 
 createRoot(rootEl).render(
   <StrictMode>

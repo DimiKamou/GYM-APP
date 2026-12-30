@@ -133,7 +133,7 @@ its schema and its 44 policies.
 
 | | |
 |---|---|
-| **`src/`** — the React PWA | Installs to a phone's home screen, reads the briefing with no signal, records a set in nine taps. Trainers sign in with the same username and password as in Streamlit; athletes with Google, Microsoft or an email sign-up. |
+| **`src/`** — the React PWA | Installs to a phone's home screen (`/install` is the page the gym hands out), reads the briefing with no signal, records a set in nine taps. Trainers sign in with the same username and password as in Streamlit; athletes with Google, Microsoft or an email sign-up. |
 | **`streamlit/`** — the Python pilot | Seven screens in ~4,000 lines. Signs in with a username and password, so a gym can start with three accounts and no mail server at all. No offline mode: with no signal it does not load. |
 
 The pilot exists because it puts a working app in front of trainers in an

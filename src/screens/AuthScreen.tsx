@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 
 import { AuthActionError, type OAuthProvider } from '@/auth/AuthProvider'
 import { useAuth } from '@/auth/useAuth'
+import { runsInstalled } from '@/pwa/install'
 import { Button, Card, Field, Input, Screen, Segmented } from '@/ui'
 import { ProviderLogo } from '@/ui/ProviderLogo'
 
@@ -313,6 +314,11 @@ export function AuthScreen() {
         <Link to="/join" style={inviteLink}>
           {t('auth.haveInvite')}
         </Link>
+        {runsInstalled() ? null : (
+          <Link to="/install" style={inviteLink}>
+            {t('install.loginLink')}
+          </Link>
+        )}
       </Screen>
     )
   }
@@ -543,6 +549,11 @@ export function AuthScreen() {
       <Link to="/join" style={inviteLink}>
         {t('auth.haveInvite')}
       </Link>
+      {runsInstalled() ? null : (
+        <Link to="/install" style={inviteLink}>
+          {t('install.loginLink')}
+        </Link>
+      )}
     </Screen>
   )
 }

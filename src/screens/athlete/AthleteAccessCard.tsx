@@ -212,7 +212,7 @@ function AthleteInviteSheet({ athlete, open, onClose }: { athlete: Athlete; open
             href={mailtoFor(
               email.trim() || athlete.email || '',
               t('athleteAccess.mailSubject', { brand: t('brand.name') }),
-              t('athleteAccess.mailBody', { name: athlete.fullName, link, brand: t('brand.name') }),
+              t('athleteAccess.mailBody', { name: athlete.fullName, link, install: `${publicOrigin()}/install`, brand: t('brand.name') }),
             )}
           >
             {t('athleteAccess.mail')}

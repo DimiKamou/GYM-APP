@@ -3,6 +3,7 @@ import { useLocation, useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 
 import { useAuth } from '@/auth/useAuth'
+import { runsInstalled } from '@/pwa/install'
 import { Button, Card, Icon, Screen } from '@/ui'
 import { AccountActions } from '@/screens/account/AccountActions'
 import { Preferences, SettingsSection } from '@/screens/account/Preferences'
@@ -63,6 +64,19 @@ export function AthleteAccountScreen() {
   return (
     <Screen label={t('portal.account')} header={header}>
       <Preferences />
+
+      {runsInstalled() ? null : (
+        <SettingsSection title={t('install.title')}>
+          <Card>
+            <div style={stack}>
+              <p style={mutedText}>{t('install.subtitle')}</p>
+              <Button variant="secondary" icon="download" onClick={() => navigate('/install')}>
+                {t('install.steps')}
+              </Button>
+            </div>
+          </Card>
+        </SettingsSection>
+      )}
 
       <SettingsSection title={t('auth.account')}>
         <Card>

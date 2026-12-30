@@ -23,6 +23,7 @@ import { LibraryScreen } from '@/screens/LibraryScreen'
 import { TeamScreen } from '@/screens/TeamScreen'
 import { SettingsScreen } from '@/screens/SettingsScreen'
 import { AuthScreen } from '@/screens/AuthScreen'
+import { InstallScreen } from '@/screens/InstallScreen'
 import { JoinScreen } from '@/screens/JoinScreen'
 import { AuthCallbackScreen } from '@/screens/AuthCallbackScreen'
 import { WelcomeScreen } from '@/screens/WelcomeScreen'
@@ -275,6 +276,7 @@ export const routes: RouteObject[] = [
         children: [
           { path: 'join', element: <JoinScreen /> },
           { path: 'welcome', element: <WelcomeScreen /> },
+          { path: 'install', element: <InstallScreen /> },
           { path: 'auth/callback', element: <AuthCallbackScreen /> },
           // Public: the token is the whole authorisation, read through shared_progress().
           { path: 'share/:token', element: <SharedProgressScreen /> },

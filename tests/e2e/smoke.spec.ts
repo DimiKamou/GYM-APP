@@ -53,6 +53,14 @@ test.describe('every screen renders for real', () => {
     })
   }
 
+  test('/install opens for someone with no account', async ({ page }) => {
+    const errors = watchForErrors(page)
+    await gotoAndSettle(page, '/install')
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Βάλε την εφαρμογή')
+    await expect(page.getByRole('listitem')).toHaveCount(3)
+    expect(errors).toEqual([])
+  })
+
   test('the roster reaches an athlete, and the athlete reaches a log', async ({ page }) => {
     const errors = watchForErrors(page)
     await gotoAndSettle(page, '/athletes')
