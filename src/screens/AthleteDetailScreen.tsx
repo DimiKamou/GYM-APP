@@ -29,6 +29,7 @@ import { AthleteSheet } from '@/screens/athlete/AthleteSheet'
 import { AthleteAccessCard } from '@/screens/athlete/AthleteAccessCard'
 import { ProgramCard } from '@/screens/athlete/ProgramCard'
 import { ShareCard } from '@/screens/athlete/ShareCard'
+import { PastWorkoutActions } from '@/screens/log/EditSession'
 import { MonthCalendar } from '@/screens/history/HistoryViews'
 import { useHistory } from '@/screens/history/workouts'
 import { PrintSheet, type PrintVariant } from '@/screens/athlete/PrintSheet'
@@ -385,7 +386,13 @@ export function AthleteDetailScreen() {
                     ) : null}
                     {historyView === 'month' && history ? (
                       <Card>
-                        <MonthCalendar workouts={history.workouts} ctx={history.ctx} names={history.names} today={todayIn(timeZone)} />
+                        <MonthCalendar
+                          workouts={history.workouts}
+                          ctx={history.ctx}
+                          names={history.names}
+                          today={todayIn(timeZone)}
+                          action={(w, close) => <PastWorkoutActions session={w.session} onClose={close} />}
+                        />
                       </Card>
                     ) : (
                       <HistoryList

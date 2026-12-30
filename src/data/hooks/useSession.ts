@@ -191,7 +191,7 @@ function draftSession(gymId: Uuid, author: Uuid, vars: CreateSessionVars): Sessi
 export interface UpdateSessionVars {
   sessionId: Uuid
   athleteId: Uuid
-  patch: Partial<Pick<Session, 'title' | 'notes' | 'creditedTo' | 'localDate' | 'athleteProgramId' | 'programStep'>>
+  patch: Partial<Pick<Session, 'title' | 'notes' | 'creditedTo' | 'localDate' | 'startedAt' | 'finishedAt' | 'athleteProgramId' | 'programStep'>>
 }
 
 export function useUpdateSession(): UseMutationResult<WriteState, Error, UpdateSessionVars> {
@@ -209,6 +209,8 @@ export function useUpdateSession(): UseMutationResult<WriteState, Error, UpdateS
       // Re-crediting a session changes whose name is on it, which is the briefing's whole job.
       void client.invalidateQueries({ queryKey: keys.athleteSessions(gymId, vars.athleteId) })
       void client.invalidateQueries({ queryKey: keys.briefing(gymId, vars.athleteId) })
+      // The past workouts and their calendar are drawn from this payload: day, title and name.
+      void client.invalidateQueries({ queryKey: keys.athleteProgress(gymId, vars.athleteId) })
     },
   })
 }
@@ -240,18 +242,66 @@ export function useFinishSession(): UseMutationResult<WriteState, Error, Session
   })
 }
 
-export function useDeleteSession(): UseMutationResult<WriteState, Error, SessionRef> {
+/** Taken out of the lists by the delete, so the undo can put it back before any round trip. */
+const removedSessions = new Map<Uuid, Session>()
+
+/** The workout leaves, or returns to, every list on this phone at once — offline included. */
+async function patchSessionLists(
+  client: QueryClient,
+  gymId: Uuid,
+  athleteId: Uuid,
+  edit: (sessions: Session[]) => Session[],
+): Promise<void> {
+  const list = keys.athleteSessions(gymId, athleteId)
+  const progress = keys.athleteProgress(gymId, athleteId)
+  await Promise.all([client.cancelQueries({ queryKey: list }), client.cancelQueries({ queryKey: progress })])
+  client.setQueryData<Session[]>(list, (sessions) => sessions && edit(sessions))
+  client.setQueryData<ProgressData>(progress, (data) => data && { ...data, sessions: edit(data.sessions) })
+}
+
+function invalidateAfterSessionRemoval(client: QueryClient, gymId: Uuid, { sessionId, athleteId }: SessionRef): void {
+  invalidateTree(client, gymId, sessionId)
+  // Everything read about this athlete: the lists, the briefing, «Τελευταία φορά» on every exercise.
+  void client.invalidateQueries({ queryKey: keys.athlete(gymId, athleteId) })
+  // The programme's next day is the step after the last workout still standing.
+  void client.invalidateQueries({ queryKey: keys.assignment(gymId, athleteId) })
+}
+
+function useSessionRemoval(
+  write: (repo: ReturnType<typeof useRepo>, gymId: Uuid, sessionId: Uuid) => Promise<WriteState>,
+  edit: (sessionId: Uuid, sessions: Session[]) => Session[],
+): UseMutationResult<WriteState, Error, SessionRef> {
   const gymId = useGymId()
   const repo = useRepo()
   const client = useQueryClient()
   return useMutation({
-    mutationFn: (vars: SessionRef) => repo.deleteSession(gymId, vars.sessionId),
-    onSettled(_state, _error, vars) {
-      void client.invalidateQueries({ queryKey: keys.athleteSessions(gymId, vars.athleteId) })
-      void client.invalidateQueries({ queryKey: keys.briefing(gymId, vars.athleteId) })
-      void client.invalidateQueries({ queryKey: keys.athleteProgress(gymId, vars.athleteId) })
-    },
+    mutationKey: TREE_WRITE,
+    mutationFn: (vars: SessionRef) => write(repo, gymId, vars.sessionId),
+    onMutate: (vars) => patchSessionLists(client, gymId, vars.athleteId, (sessions) => edit(vars.sessionId, sessions)),
+    // A refused write is undone by the refetch: the server still has the workout as it was.
+    onSettled: (_state, _error, vars) => invalidateAfterSessionRemoval(client, gymId, vars),
   })
+}
+
+export function useDeleteSession(): UseMutationResult<WriteState, Error, SessionRef> {
+  return useSessionRemoval(
+    (repo, gymId, sessionId) => repo.deleteSession(gymId, sessionId),
+    (sessionId, sessions) => {
+      const gone = sessions.find((s) => s.id === sessionId)
+      if (gone) removedSessions.set(sessionId, gone)
+      return sessions.filter((s) => s.id !== sessionId)
+    },
+  )
+}
+
+export function useRestoreSession(): UseMutationResult<WriteState, Error, SessionRef> {
+  return useSessionRemoval(
+    (repo, gymId, sessionId) => repo.restoreSession(gymId, sessionId),
+    (sessionId, sessions) => {
+      const back = removedSessions.get(sessionId)
+      return back && !sessions.some((s) => s.id === sessionId) ? [back, ...sessions] : sessions
+    },
+  )
 }
 
 // ---------------------------------------------------------------------------

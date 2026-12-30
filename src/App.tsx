@@ -9,6 +9,7 @@ import { persistOptions, queryClient } from '@/data/queryClient'
 import { i18n } from '@/i18n'
 import { router } from '@/router'
 import { RefreshAfterSync } from '@/ui/SyncStatus'
+import { ToastProvider } from '@/ui/Toast'
 import { UpdateBanner } from '@/ui/UpdateBanner'
 
 /**
@@ -53,7 +54,9 @@ export function App() {
             <div style={frame}>
               <UpdateBanner />
               <RefreshAfterSync />
-              <RouterProvider router={router} />
+              <ToastProvider>
+                <RouterProvider router={router} />
+              </ToastProvider>
             </div>
           </AuthProvider>
         </PersistQueryClientProvider>

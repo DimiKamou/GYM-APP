@@ -117,6 +117,9 @@ export function WorkoutBox({
   )
 }
 
+/** What the staff may do to an opened workout; left out on the athlete's and the shared page. */
+type WorkoutAction = (workout: Workout, close: () => void) => ReactNode
+
 // minmax(0, …): a long exercise name would otherwise push the third card off a phone.
 const cardRow: CSSProperties = { display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 8 }
 
@@ -183,12 +186,14 @@ export function RecentWorkouts({
   names,
   showNotes = true,
   label,
+  action,
 }: {
   workouts: readonly Workout[]
   ctx: RecapContext
   names: ReadonlyMap<Uuid, string>
   showNotes?: boolean
   label: string
+  action?: WorkoutAction
 }) {
   const { t } = useTranslation()
   const [open, setOpen] = useState<Workout | null>(null)
@@ -205,7 +210,7 @@ export function RecentWorkouts({
         ))}
       </div>
       <Sheet open={open !== null} onClose={() => setOpen(null)} title={t('history.workout')}>
-        {open ? <WorkoutBox workout={open} ctx={ctx} names={names} showNotes={showNotes} /> : null}
+        {open ? <WorkoutBox workout={open} ctx={ctx} names={names} showNotes={showNotes} action={action?.(open, () => setOpen(null))} /> : null}
       </Sheet>
     </section>
   )
@@ -229,12 +234,14 @@ export function MonthCalendar({
   names,
   today,
   showNotes = true,
+  action,
 }: {
   workouts: readonly Workout[]
   ctx: RecapContext
   names: ReadonlyMap<Uuid, string>
   today: LocalDate
   showNotes?: boolean
+  action?: WorkoutAction
 }) {
   const { t } = useTranslation()
   const byDay = useMemo(() => {
@@ -314,7 +321,14 @@ export function MonthCalendar({
       </div>
       <Sheet open={open !== null} onClose={() => setOpen(null)} title={open ? formatDate(open, ctx.locale) : ''}>
         {(open ? (byDay.get(open) ?? []) : []).map((w) => (
-          <WorkoutBox key={w.session.id} workout={w} ctx={ctx} names={names} showNotes={showNotes} />
+          <WorkoutBox
+            key={w.session.id}
+            workout={w}
+            ctx={ctx}
+            names={names}
+            showNotes={showNotes}
+            action={action?.(w, () => setOpen(null))}
+          />
         ))}
       </Sheet>
     </div>

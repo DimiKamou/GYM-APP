@@ -40,8 +40,8 @@ import {
  *    strict Monday-start grid otherwise shows a coach an empty "what's next" while tomorrow is
  *    fully booked — which is exactly the moment they would have reached for the paper sheet.
  *
- * The screen owns its own `ToastProvider` for the same reason the Log screen does: deleting a
- * booking is undoable rather than confirmed, and `useToast` throws without one.
+ * Brings a `ToastProvider` so it stands alone in a test: deleting a booking is undoable, and
+ * `useToast` throws without one. In the app the one in App.tsx is used.
  */
 
 const headerRow: CSSProperties = {

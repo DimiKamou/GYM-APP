@@ -244,9 +244,11 @@ export interface Repo {
 
   // ---- writes ----
   createSession(gymId: Uuid, input: NewSessionInput): Promise<WriteState>
-  updateSession(gymId: Uuid, sessionId: Uuid, patch: Partial<Pick<Session, 'title' | 'notes' | 'creditedTo' | 'localDate' | 'athleteProgramId' | 'programStep'>>): Promise<WriteState>
+  updateSession(gymId: Uuid, sessionId: Uuid, patch: Partial<Pick<Session, 'title' | 'notes' | 'creditedTo' | 'localDate' | 'startedAt' | 'finishedAt' | 'athleteProgramId' | 'programStep'>>): Promise<WriteState>
   finishSession(gymId: Uuid, sessionId: Uuid): Promise<WriteState>
   deleteSession(gymId: Uuid, sessionId: Uuid): Promise<WriteState>
+  /** The undo of `deleteSession`: one field back, and its blocks and sets are reachable again. */
+  restoreSession(gymId: Uuid, sessionId: Uuid): Promise<WriteState>
 
   addBlock(gymId: Uuid, sessionId: Uuid, blockId: Uuid, exerciseId: Uuid, position: number, extras?: BlockExtras): Promise<WriteState>
   /** Retargets the block. `equipment` omitted leaves the block's own implement as it was. */

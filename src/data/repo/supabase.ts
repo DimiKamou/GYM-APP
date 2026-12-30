@@ -1118,6 +1118,8 @@ export function createSupabaseRepo(): Repo & InviteRedeemer & AthleteSide & Stor
           notes: patch.notes,
           credited_to: patch.creditedTo,
           local_date: patch.localDate,
+          started_at: patch.startedAt,
+          finished_at: patch.finishedAt,
           athlete_program_id: patch.athleteProgramId,
           program_step: patch.programStep,
         }),
@@ -1132,6 +1134,8 @@ export function createSupabaseRepo(): Repo & InviteRedeemer & AthleteSide & Stor
     },
 
     deleteSession: (gymId, sessionId) => enqueueDelete(gymId, 'sessions', sessionId),
+
+    restoreSession: (gymId, sessionId) => enqueue(gymId, 'sessions', sessionId, { deleted_at: null }),
 
     addBlock(gymId, sessionId, blockId, exerciseId, position, extras) {
       return enqueue(

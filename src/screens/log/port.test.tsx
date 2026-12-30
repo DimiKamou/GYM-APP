@@ -16,6 +16,7 @@ import type { Uuid } from '@/domain/types'
 import { i18n } from '@/i18n'
 import { LogScreen } from '@/screens/LogScreen'
 import { ProgramsScreen } from '@/screens/ProgramsScreen'
+import { ToastProvider } from '@/ui'
 import { ProgramCard } from '@/screens/athlete/ProgramCard'
 import type { Athlete } from '@/domain/types'
 
@@ -106,6 +107,7 @@ function renderAt(path: string): HTMLDivElement {
         <QueryClientProvider client={client}>
           <AuthContext.Provider value={auth}>
             <RepoProvider repo={repo}>
+              <ToastProvider>
               <MemoryRouter initialEntries={[path]}>
                 <Routes>
                   <Route path="/log/:sessionId" element={<LogScreen />} />
@@ -113,6 +115,7 @@ function renderAt(path: string): HTMLDivElement {
                   <Route path="/athlete" element={cardAthlete ? <ProgramCard athlete={cardAthlete} /> : null} />
                 </Routes>
               </MemoryRouter>
+              </ToastProvider>
             </RepoProvider>
           </AuthContext.Provider>
         </QueryClientProvider>
@@ -276,6 +279,66 @@ describe('starting from somewhere', () => {
     expect(tree?.blocks[0].programItemId).toBeTruthy()
     expect(tree?.programStep).toBe(0)
     expect(textOf(host)).toMatch(/3×12 · 60\skg/)
+  })
+})
+
+describe('correcting a workout', () => {
+  const byLabel = (host: ParentNode, key: 'log.editWorkout' | 'log.cancelWorkout') => host.querySelector(`[aria-label="${i18n.t(key)}"]`) as HTMLElement
+
+  it('is moved to another day, renamed and re-credited behind the pencil', async () => {
+    const sessionId = await newSession()
+    const host = renderLog(sessionId)
+    await settle()
+    await click(byLabel(host, 'log.editWorkout'))
+    const sheet = document.querySelector('.th-sheet') as HTMLElement
+    const before = await repo.getSessionTree(GYM, sessionId)
+    typeInto(sheet.querySelector('input:not([type="date"])') as HTMLInputElement, 'Πόδια')
+    typeInto(sheet.querySelector('input[type="date"]') as HTMLInputElement, '2026-08-20')
+    await click(buttonWithText(sheet, i18n.t('common.save')))
+    await settle()
+    const after = await repo.getSessionTree(GYM, sessionId)
+    expect([after?.title, after?.localDate, after?.startedAt.slice(0, 10)]).toEqual(['Πόδια', '2026-08-20', '2026-08-20'])
+    expect(after?.loggedBy).toBe(before?.loggedBy)
+  })
+
+  it('«Άκυρο» writes nothing', async () => {
+    const sessionId = await newSession()
+    const host = renderLog(sessionId)
+    await settle()
+    await click(byLabel(host, 'log.editWorkout'))
+    const sheet = document.querySelector('.th-sheet') as HTMLElement
+    typeInto(sheet.querySelector('input:not([type="date"])') as HTMLInputElement, 'Πόδια')
+    await click(buttonWithText(sheet, i18n.t('common.cancel')))
+    await settle()
+    expect((await repo.getSessionTree(GYM, sessionId))?.title ?? null).toBeNull()
+  })
+
+  it('is cancelled behind the bin, and comes back with undo', async () => {
+    const sessionId = await newSession()
+    const host = renderLog(sessionId)
+    await settle()
+    await click(byLabel(host, 'log.cancelWorkout'))
+    await settle()
+    expect(await repo.getSessionTree(GYM, sessionId)).toBeNull()
+    expect((await repo.listAthleteSessions(GYM, NIKOS)).some((s) => s.id === sessionId)).toBe(false)
+    expect(textOf(host)).not.toContain(i18n.t('log.finish'))
+
+    await click(buttonWithText(document.body, i18n.t('common.undo')))
+    await settle()
+    expect((await repo.getSessionTree(GYM, sessionId))?.id).toBe(sessionId)
+    expect(textOf(host)).toContain(i18n.t('log.finish'))
+  })
+
+  it('a past one is deleted from its own window', async () => {
+    const past = (await repo.listAthleteSessions(GYM, NIKOS))[0]
+    const host = renderLog(await newSession())
+    await settle()
+    const card = host.querySelector(`section[aria-label="${i18n.t('history.lastThree')}"] button`) as HTMLElement
+    await click(card)
+    await settle()
+    await click(buttonWithText(document.querySelector('.th-sheet') as HTMLElement, i18n.t('common.delete')))
+    await settle()
+    expect(await repo.getSessionTree(GYM, past.id)).toBeNull()
   })
 })
 
