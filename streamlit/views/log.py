@@ -3107,9 +3107,8 @@ def _recap(
 ) -> None:
     """The last three workouts, always at the top: what this athlete has been doing.
 
-    Always open — the owner asked for them to be on screen whenever a workout
-    is, not behind a tap. Each is a box with its lines and a «Λεπτομέρειες»
-    fold for every set and comment.
+    Always on screen — the owner asked for them whenever a workout is, not
+    behind a tap. Three cards side by side, each opening every set and comment.
     """
     before = (
         str(session.get("local_date") or ""),

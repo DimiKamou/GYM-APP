@@ -296,6 +296,7 @@ export const en: Translation = {
     calendar: 'Calendar',
     inProgress: 'in progress',
     lastThree: 'Last 3 workouts',
+    moreExercises: '+{{n}} more',
     nextMonth: 'Next month',
     previousMonth: 'Previous month',
     openDay: 'open the workout',

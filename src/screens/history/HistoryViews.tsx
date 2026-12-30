@@ -3,15 +3,15 @@ import { useTranslation } from 'react-i18next'
 
 import { monthOf, monthWeeks, shiftMonth } from '@/domain/calendar'
 import { formatDate, formatSet } from '@/domain/format'
-import { performed, workoutLines, type RecapContext } from '@/domain/recap'
+import { performed, workoutEntries, workoutLines, type RecapContext } from '@/domain/recap'
 import type { LocalDate, Uuid } from '@/domain/types'
-import { Button, Sheet } from '@/ui'
+import { Button, Card, Sheet } from '@/ui'
 import type { Workout } from '@/screens/history/workouts'
 
 /**
  * A past workout as one box: always the five-second read — the day, the coach, a line per
  * exercise — and, below it, every set, who typed it and every comment. Then the two ways the
- * owner asked to reach one: the last three as small buttons on one row, and a month calendar
+ * owner asked to reach one: the last three as cards side by side, and a month calendar
  * whose trained days open their workout.
  *
  * `showNotes` is off on the public share page and on the athlete's own panel: the staff's
@@ -117,11 +117,65 @@ export function WorkoutBox({
   )
 }
 
-const chipRow: CSSProperties = { display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8 }
+// minmax(0, …): a long exercise name would otherwise push the third card off a phone.
+const cardRow: CSSProperties = { display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 8 }
+
+const recentCard: CSSProperties = {
+  padding: 10,
+  gap: 0,
+  height: '100%',
+  justifyContent: 'flex-start',
+  alignItems: 'stretch',
+  textAlign: 'left',
+  fontSize: 'var(--th-text-xs)',
+  lineHeight: 1.35,
+  overflowWrap: 'anywhere',
+}
+
+const quiet: CSSProperties = { color: 'var(--th-muted)' }
+
+/** Exercises on a card before «+N»: the set forms are under it, and must stay in reach. */
+const CARD_LINES = 5
+
+function RecentCard({
+  workout,
+  ctx,
+  names,
+  onOpen,
+}: {
+  workout: Workout
+  ctx: RecapContext
+  names: ReadonlyMap<Uuid, string>
+  onOpen: () => void
+}) {
+  const { t } = useTranslation()
+  const s = workout.session
+  const entries = workoutEntries(workout.blocks, workout.sets, ctx)
+  return (
+    <Card style={recentCard} onClick={onOpen}>
+      <span className="num" style={{ fontSize: 'var(--th-text-md)', fontWeight: 700 }}>
+        {formatDate(s.localDate, ctx.locale)}
+      </span>
+      <span style={quiet}>{names.get(s.creditedTo ?? s.loggedBy) ?? '—'}</span>
+      {s.title?.trim() ? <span style={quiet}>{s.title.trim()}</span> : null}
+      {entries.slice(0, CARD_LINES).map((entry) => (
+        <span key={entry.blockId} style={{ marginTop: 6 }}>
+          <span style={{ display: 'block' }}>{entry.name}</span>
+          <strong className="num" style={{ fontSize: 'var(--th-text-sm)' }}>
+            {entry.sets}
+          </strong>
+        </span>
+      ))}
+      {entries.length > CARD_LINES ? (
+        <span style={{ ...quiet, marginTop: 6 }}>{t('history.moreExercises', { n: entries.length - CARD_LINES })}</span>
+      ) : null}
+    </Card>
+  )
+}
 
 /**
- * The last three as small buttons on one row, the day on each; the one the coach wants opens.
- * Three stacked boxes pushed the set forms a screen down on a phone; one row costs 48px.
+ * The last three side by side, so one exercise's kilos are read across three workouts without a
+ * tap; the one the coach wants opens with every set and comment.
  */
 export function RecentWorkouts({
   workouts,
@@ -145,11 +199,9 @@ export function RecentWorkouts({
       <h2 style={{ ...muted, fontSize: 'var(--th-text-xs)', letterSpacing: 'var(--th-label-tracking)', textTransform: 'uppercase' }}>
         {label}
       </h2>
-      <div style={chipRow}>
+      <div style={cardRow}>
         {three.map((w) => (
-          <Button key={w.session.id} variant="secondary" size="sm" onClick={() => setOpen(w)}>
-            <span className="num">{formatDate(w.session.localDate, ctx.locale)}</span>
-          </Button>
+          <RecentCard key={w.session.id} workout={w} ctx={ctx} names={names} onOpen={() => setOpen(w)} />
         ))}
       </div>
       <Sheet open={open !== null} onClose={() => setOpen(null)} title={t('history.workout')}>
