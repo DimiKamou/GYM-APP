@@ -3089,6 +3089,39 @@ def test_the_athlete_sheet_makes_his_own_programme() -> None:
           state.rows("athlete_programs", athlete_id=athlete)[0]["sequence"] == [1, 2, 1])
 
 
+def test_an_old_workout_starts_his_programme() -> None:
+    """«Ξεκίνα από» offers the athlete's own workouts; the one picked becomes Ημέρα 1."""
+    from lib import history, programs
+
+    state.reset()
+    athlete = state.STORE["athletes"][0]["id"]
+    listed = history.recent_sessions(state.GYM, athlete)
+    workout = next(w for w in (history.workout_of(state.GYM, s) for s in listed) if w)
+    session = workout["session"]
+    expected = programs.items_from_past(workout)
+    check("the seed has a workout to start from", bool(expected), str(workout)[:300])
+    for driver, key in ((ATHLETES_DRIVER, f"athlete_prog_new_{athlete}"), (PROGRAMS_DRIVER, "prog_new")):
+        had = {str(p["id"]) for p in state.rows("programs")}
+        if driver == ATHLETES_DRIVER:
+            at = open_athlete()
+        else:
+            at = open_screen(driver)
+            at.selectbox(key=f"{key}_athlete").set_value(athlete).run()
+        at.text_input(key=f"{key}_name").set_value("Από παλιά")
+        at.selectbox(key=f"{key}_source").set_value(str(session["id"]))
+        button(at, key).click().run()
+        raise_on_exception(at)
+        made = [p for p in state.rows("programs") if str(p["id"]) not in had]
+        check(f"one programme, his ({key})", len(made) == 1 and made[0].get("athlete_id") == athlete, str(made))
+        days = state.rows("program_days", program_id=made[0]["id"])
+        items = state.rows("program_items", day_id=days[0]["id"])
+        check("with that workout as its one day", len(days) == 1
+              and [i["exercise_id"] for i in items] == [e["exercise_id"] for e in expected]
+              and [i["sets"] for i in items] == [e["sets"] for e in expected], f"{days} {items}")
+    live = state.rows("athlete_programs", athlete_id=athlete)
+    check("the first is in use, the second waits", len(live) == 1 and live[0]["sequence"] == [1], str(live))
+
+
 def test_a_new_day_joins_the_plain_order() -> None:
     from lib import programs
 

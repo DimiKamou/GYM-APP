@@ -25,6 +25,8 @@ WORKOUTS = 3
 # Sessions read to find three that had a set done in them: a workout opened and
 # left empty is skipped rather than shown as a blank box.
 _LOOKBACK = 12
+# How many past workouts a list offers to pick from.
+PICK_FROM = 40
 # Ids per `in_(...)` filter; the list travels in the URL.
 _CHUNK = 60
 
@@ -233,9 +235,46 @@ def workouts_between(gym_id: str, athlete_id: str, first: date, last: date) -> l
     return _assemble(client, gym_id, sessions, None)
 
 
+@st.cache_data(ttl=60, show_spinner=False)
+def recent_sessions(gym_id: str, athlete_id: str) -> list[dict[str, Any]]:
+    """The athlete's latest workouts by name only, newest first, for a list to pick one from.
+
+    Two reads, not workouts_between()'s twenty for a year of sets: the list sits
+    on the athlete's sheet, which has to open fast whether or not it is used.
+    `workout_of` reads the one that was picked.
+    """
+    client = db.client()
+    sessions = (
+        client.table("sessions")
+        .select(_SESSION_COLUMNS)
+        .eq("gym_id", gym_id)
+        .eq("athlete_id", athlete_id)
+        .is_("deleted_at", "null")
+        .order("local_date", desc=True)
+        .order("started_at", desc=True)
+        .order("id", desc=True)
+        .limit(PICK_FROM)
+        .execute()
+        .data
+        or []
+    )
+    if not sessions:
+        return []
+    filled = {str(b.get("session_id")) for b in _in(
+        client, "blocks", "id, session_id", gym_id, "session_id", [str(s["id"]) for s in sessions])}
+    return [s for s in sessions if str(s["id"]) in filled]
+
+
+def workout_of(gym_id: str, session: dict[str, Any]) -> dict[str, Any] | None:
+    """One session with everything done in it; None when no set was."""
+    found = _assemble(db.client(), gym_id, [session], 1)
+    return found[0] if found else None
+
+
 def forget(gym_id: str, athlete_id: str) -> None:
     """A workout of this athlete changed: the sheet's latest three are stale."""
     _latest.clear(gym_id, athlete_id)
+    recent_sessions.clear(gym_id, athlete_id)
     # Every month of this athlete: which one the workout fell in is not known here.
     workouts_between.clear()
 

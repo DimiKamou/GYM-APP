@@ -54,7 +54,12 @@ stays signed out); trainers use username + password, athletes the email code.
      with Apple*, a **Services ID** (its return URL = the Supabase callback), and a **key**.
      Supabase generates the client secret from the key — **it expires after 6 months**; put a
      reminder in the calendar now, or every Apple sign-in fails on that day.
-4. `supabase functions deploy delete-account` and `supabase secrets set APP_ORIGIN=https://<domain>`.
+4. **Custom SMTP** (Authentication → Emails → SMTP Settings), before athletes sign up with an
+   email and password: Supabase's built-in mail reaches only the project's own team members. The
+   *Confirm signup* and *Magic Link* templates must contain `{{ .Token }}` — the app asks for a code.
+   Athletes who use Google need none of this. The invitation itself is sent from the owner's own
+   mail app, or shown as a QR.
+5. `supabase functions deploy delete-account` and `supabase secrets set APP_ORIGIN=https://<domain>`.
 
 ## 2. Build settings for the store apps
 

@@ -106,6 +106,13 @@ export function useHistory(athleteId: Uuid | undefined): { history: History | nu
   return { history, pending: progress.isPending }
 }
 
+/** A past workout's exercises each with its sets, the ones never lifted left out. */
+export function blocksWithSets(workout: Workout): Array<Block & { sets: WorkoutSet[] }> {
+  return workout.blocks
+    .map((block) => ({ ...block, sets: workout.sets.filter((set) => set.blockId === block.id) }))
+    .filter((block) => block.sets.length > 0)
+}
+
 /** The workouts strictly before `session` — so a workout reopened from last week does not
  *  summarise the ones after it. */
 export function workoutsBefore(workouts: readonly Workout[], session: Session): Workout[] {

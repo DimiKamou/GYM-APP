@@ -196,6 +196,15 @@ describe('the athlete sheet the repository hands out', () => {
 })
 
 describe('the two panels', () => {
+  it('opens on the athlete’s last workout, without the staff’s remarks', async () => {
+    const { host } = mount('/me', auth('athlete'), seededRepo())
+    await settle()
+
+    const last = host.querySelector(`section[aria-label="${i18n.t('portal.lastWorkout')}"]`)
+    expect(textOf(last)).toMatch(/\d+(,\d+)?\s*[×x]\s*\d+/)
+    expect(textOf(host)).not.toContain(PINNED_NOTE)
+  })
+
   it('sends an athlete who opens a staff route to their own sheet', async () => {
     const { host, router } = mount('/athletes', auth('athlete'), seededRepo())
     await settle()
@@ -276,6 +285,11 @@ describe('athlete access on the staff side', () => {
 
     const input = (document.querySelector('[role="dialog"] input[readonly]') as HTMLInputElement | null)?.value ?? ''
     expect(input).toMatch(/\/welcome#invite=[0-9a-f]{20,}$/)
+    const dialog = document.querySelector('[role="dialog"]') as HTMLElement
+    expect(dialog.querySelector(`img[alt="${i18n.t('athleteAccess.qr')}"]`)).not.toBeNull()
+    // The whole link, fragment included: an unencoded '#' would cut the secret off the email.
+    const mail = dialog.querySelector('a[href^="mailto:"]')?.getAttribute('href') ?? ''
+    expect(new URLSearchParams(mail.split('?')[1]).get('body')).toContain(input)
   })
 
   it('shows a trainer the state and who can change it, without the buttons', async () => {

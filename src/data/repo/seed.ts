@@ -80,7 +80,7 @@ const KIND = {
 } as const
 
 /** The catalogue's literal ids, byte-for-byte what `002_seed_catalogue.sql` inserts. */
-function catalogueId(n: number): Uuid {
+export function catalogueId(n: number): Uuid {
   return `ca7a1000-0000-4000-8000-${String(n).padStart(12, '0')}`
 }
 
@@ -290,6 +290,11 @@ function groupOf(slug: string): MuscleGroupRow {
   const row = GROUP_BY_SLUG.get(slug)
   if (!row) throw new Error(`seed references an unknown muscle group: ${slug}`)
   return row
+}
+
+/** The shared group's id for a slug a migration names it by. */
+export function muscleGroupIdOf(slug: string): Uuid {
+  return muscleGroupId(groupOf(slug).n)
 }
 
 export function buildMuscleGroups(): MuscleGroup[] {

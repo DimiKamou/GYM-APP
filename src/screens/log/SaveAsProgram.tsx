@@ -43,7 +43,7 @@ export function SaveAsProgramSheet({
       return
     }
     try {
-      const saved = await save.mutateAsync({ athleteId, tree: session, programId: target || null, name })
+      const saved = await save.mutateAsync({ athleteId, blocks: session.blocks, programId: target || null, name })
       const title = own.find((p) => p.id === saved.programId)?.name ?? name.trim()
       toast.show({
         message: t('log.savedAsProgram', { day: dayLabel(t('programs.day'), saved.position, null), program: title, count }),

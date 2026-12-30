@@ -12,6 +12,7 @@
     "test:watch": "vitest",
     "e2e": "playwright test",
     "check": "npm run typecheck && npm run test",
+    "preview:file": "vite build -c vite.preview.config.ts && node scripts/inline-preview.mjs",
     "native:sync": "npm run build && cap sync",
     "native:android": "npm run native:sync && cap open android",
     "native:ios": "npm run native:sync && cap open ios"

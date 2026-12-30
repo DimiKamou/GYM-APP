@@ -10,7 +10,7 @@ import { formatVolume } from '@/domain/format'
 import { currentLocale } from '@/i18n'
 import { Button, Card, EmptyState, Icon, Screen, Segmented, Spinner, Tabs, useTabParam } from '@/ui'
 import { todayIn } from '@/screens/calendar/WeekStrip'
-import { MonthCalendar } from '@/screens/history/HistoryViews'
+import { MonthCalendar, WorkoutBox } from '@/screens/history/HistoryViews'
 import { buildWorkouts, useRecapContext } from '@/screens/history/workouts'
 import { InsightsOverview, RecordsCard } from '@/screens/insights/Insights'
 import { ProgramTab, useHasProgramTab } from '@/screens/me/ProgramTab'
@@ -22,7 +22,7 @@ import { portalProgress } from '@/screens/me/portal'
  * The athlete's panel: their own sheet, read-only.
  *
  * Tabs, from the athlete's side of the clipboard: Αρχική (who is training them and on what,
- * the streak, the latest records), Πρόγραμμα (from 016 on), Ιστορικό, Πρόοδος and Ρεκόρ. Every
+ * the last workout set by set, the streak, the latest records), Πρόγραμμα (from 016 on), Ιστορικό, Πρόοδος and Ρεκόρ. Every
  * session row carries its date and the coach who wrote it, exactly as the staff see it — "who
  * wrote this line" is the product, and an athlete asking "who put 80 on that?" deserves the
  * same answer the covering coach gets.
@@ -238,6 +238,15 @@ export function AthleteHomeScreen() {
                         ) : null}
                       </div>
                     </Card>
+                  ) : null}
+
+                  {workouts[0] ? (
+                    <section aria-label={t('portal.lastWorkout')}>
+                      <Card>
+                        <h2 style={{ ...sectionHeading, marginBottom: 8 }}>{t('portal.lastWorkout')}</h2>
+                        <WorkoutBox workout={workouts[0]} ctx={ctx} names={names} showNotes={false} />
+                      </Card>
+                    </section>
                   ) : null}
 
                   <div style={statsGrid} data-testid="portal-stats">

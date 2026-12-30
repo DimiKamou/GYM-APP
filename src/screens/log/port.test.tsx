@@ -391,6 +391,35 @@ describe('programmes and workouts, both ways', () => {
     expect((await repo.getSessionTree(GYM, made[0].id))?.blocks).toHaveLength(1)
   })
 
+  it('starts a new programme from one of the athlete’s past workouts', async () => {
+    const store = programStoreOf(repo)
+    if (!store) throw new Error('local repo has no programmes')
+    const host = renderAt(`/programs?athlete=${NIKOS}`)
+    await settle()
+    await click(host.querySelector(`[aria-label="${i18n.t('programs.new')}"]`) as HTMLElement)
+    await settle()
+    const sheet = document.querySelector('.th-sheet') as HTMLElement
+    const source = sheet.querySelectorAll('select')[1]
+    const sessionId = source.querySelector('optgroup option')?.getAttribute('value') as Uuid
+    const tree = await repo.getSessionTree(GYM, sessionId)
+    expect(tree?.athleteId).toBe(NIKOS)
+    await act(async () => {
+      source.value = sessionId
+      source.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    typeInto(sheet.querySelector('input') as HTMLInputElement, '1η Προπόνηση')
+    await click(buttonWithText(sheet, i18n.t('programs.create')))
+    await settle()
+
+    const made = (await store.list(GYM)).find((p) => p.name === '1η Προπόνηση')
+    expect(made?.athleteId).toBe(NIKOS)
+    expect(made?.days).toHaveLength(1)
+    expect(made?.days[0].items.map((i) => [i.exerciseId, i.sets])).toEqual(
+      tree?.blocks.map((b) => [b.exerciseId, b.sets.length]),
+    )
+    expect((await store.assignment(GYM, NIKOS))?.programId).toBe(made?.id)
+  })
+
   it('saves the workout in front of the owner as the athlete’s programme', async () => {
     const store = programStoreOf(repo)
     if (!store) throw new Error('local repo has no programmes')

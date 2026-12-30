@@ -16,7 +16,7 @@ from typing import Any
 
 import streamlit as st
 
-from lib import db, exercises, fmt, nav, programs, ui
+from lib import db, exercises, fmt, gym, history, nav, programs, recap, ui
 
 _NOTICE = "programs_notice"
 _OPEN_KEY = "programs_open"
@@ -321,31 +321,49 @@ def new_program_form(
     key: str,
     athlete_id: str | None = None,
 ) -> None:
-    """«Νέο πρόγραμμα»: for whom, its name, and optionally another programme to start from.
+    """«Νέο πρόγραμμα»: for whom, its name, and optionally what to start from.
 
     `athlete_id` fixes the athlete (the form on their own sheet). Starting from
     another programme copies its days and kilos, the way a coach adjusts a
-    colleague's programme for a new athlete instead of retyping it.
+    colleague's programme for a new athlete instead of retyping it. Starting
+    from one of the athlete's own workouts makes that day the programme's first.
     """
+    if athlete_id is None:
+        # Outside the form: which workouts there are to start from depends on it.
+        chosen = st.selectbox(
+            "Για ποιον αθλητή", options=sorted(athlete_names, key=lambda a: fmt.fold(athlete_names[a])),
+            format_func=lambda a: athlete_names.get(a, a), index=None, placeholder="Διάλεξε αθλητή",
+            key=f"{key}_athlete",
+        )
+    else:
+        chosen = athlete_id
+    past: dict[str, dict[str, Any]] = {}
+    if chosen:
+        try:
+            past = {str(s["id"]): s for s in history.recent_sessions(gym_id, str(chosen))}
+        except Exception:
+            # The rest of the form still makes a programme.
+            past = {}
+    coaches = gym.names_or_empty(gym_id) if past else {}
+    today = gym.today(gym_id)
     with st.form(key, clear_on_submit=True):
-        if athlete_id is None:
-            chosen = st.selectbox(
-                "Για ποιον αθλητή", options=sorted(athlete_names, key=lambda a: fmt.fold(athlete_names[a])),
-                format_func=lambda a: athlete_names.get(a, a), index=None, placeholder="Διάλεξε αθλητή",
-                key=f"{key}_athlete",
-            )
-        else:
-            chosen = athlete_id
         name = st.text_input("Όνομα προγράμματος", placeholder="π.χ. Όγκος — Νοέμβριος", max_chars=120,
                              key=f"{key}_name")
         sources = {str(p["id"]): p for p in found}
+
+        def _source_label(source_id: str) -> str:
+            if source_id in past:
+                return f"🏋️ {recap.workout_heading(past[source_id], coaches, today)}"
+            program = sources[source_id]
+            whose = athlete_names.get(str(program.get("athlete_id") or ""))
+            return f"📋 {program.get('name') or ''}" + (f" · {whose}" if whose else "")
+
         source = st.selectbox(
-            "Ξεκίνα από (προαιρετικά)", options=list(sources), index=None,
-            format_func=lambda pid: str(sources[pid].get("name") or "") + (
-                f" · {athlete_names[str(sources[pid].get('athlete_id'))]}"
-                if str(sources[pid].get("athlete_id") or "") in athlete_names else ""),
+            "Ξεκίνα από (προαιρετικά)", options=list(past) + list(sources), index=None,
+            format_func=_source_label,
             placeholder="Κενό πρόγραμμα", key=f"{key}_source",
-            help="Αντιγράφει τις μέρες και τα κιλά, για να τα προσαρμόσεις.",
+            help="🏋️ Προπόνηση του αθλητή: γίνεται η Ημέρα 1, με τα σετ που έγιναν και το καλύτερο σετ ως στόχο. "
+                 "📋 Πρόγραμμα: αντιγράφει τις μέρες και τα κιλά, για να τα προσαρμόσεις.",
         )
         submitted = st.form_submit_button("Δημιουργία", type="primary")
     if not submitted:
@@ -357,7 +375,16 @@ def new_program_form(
         st.error("Γράψε όνομα.")
         return
     try:
-        new_id = programs.new_for_athlete(gym_id, str(chosen), name.strip(), sources.get(source or ""))
+        if source in past:
+            workout = history.workout_of(gym_id, past[source])
+            if workout is None:
+                st.error("Σε αυτή την προπόνηση δεν έγινε κανένα σετ.")
+                return
+            new_id, _ = programs.save_workout(
+                gym_id, str(chosen), programs.items_from_past(workout), None, name.strip(),
+                programs.day_name_of(past[source]))
+        else:
+            new_id = programs.new_for_athlete(gym_id, str(chosen), name.strip(), sources.get(source or ""))
     except Exception as exc:
         st.error(f"Το πρόγραμμα δεν φτιάχτηκε: {exc}")
         return

@@ -30,7 +30,7 @@ import {
 } from '@/data/repo/types'
 import { newId } from '@/data/ids'
 import { itemsFromWorkout, nextProgramStep, stepForDay } from '@/domain/recap'
-import type { AthleteProgram, AthleteShare, LocalDate, ProgramItem, SessionTree, Uuid } from '@/domain/types'
+import type { AthleteProgram, AthleteShare, Block, LocalDate, ProgramItem, Uuid, WorkoutSet } from '@/domain/types'
 
 const NONE: SchemaCaps = { blockGroups: false, programs: false, sharePeriods: false }
 
@@ -241,14 +241,15 @@ export function useStartProgramDay(): UseMutationResult<Uuid, Error, StartDayVar
 
 export interface SaveWorkoutVars {
   athleteId: Uuid
-  tree: SessionTree
+  /** The workout's exercises with their sets: the open one's tree, or a past one's. */
+  blocks: ReadonlyArray<Block & { sets: readonly WorkoutSet[] }>
   /** null: a new programme with this name. */
   programId: Uuid | null
   name: string
 }
 
 /**
- * «Ως πρόγραμμα»: the workout in front of the owner becomes a new day — of a new programme for
+ * «Ως πρόγραμμα», and «Ξεκίνα από» a past workout: it becomes a new day — of a new programme for
  * the athlete (put in use when they follow none), or the next day of one of theirs. Resolves to
  * the programme and the new day's position.
  */
@@ -257,7 +258,7 @@ export function useSaveWorkoutAsProgram(): UseMutationResult<{ programId: Uuid; 
   const repo = useRepo()
   const client = useQueryClient()
   return useMutation({
-    mutationFn: async ({ athleteId, tree, programId, name }: SaveWorkoutVars) => {
+    mutationFn: async ({ athleteId, blocks, programId, name }: SaveWorkoutVars) => {
       const store = programStoreOf(repo)
       if (!store) throw new Error('no programmes')
       let id = programId
@@ -272,7 +273,7 @@ export function useSaveWorkoutAsProgram(): UseMutationResult<{ programId: Uuid; 
       const program = (await store.list(gymId)).find((p) => p.id === id)
       const day = program?.days.reduce<ProgramDayTree | null>((a, d) => (a === null || d.position > a.position ? d : a), null)
       if (!program || !day) throw new Error('no day')
-      for (const item of itemsFromWorkout(tree.blocks)) {
+      for (const item of itemsFromWorkout(blocks)) {
         if ((await store.addItem(gymId, day, item)) === 'failed') throw new Error('item not written')
       }
       return { programId: id, position: day.position }

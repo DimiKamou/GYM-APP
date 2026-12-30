@@ -1,5 +1,4 @@
-import { useMemo, useState, type CSSProperties } from 'react'
-import qrcode from 'qrcode-generator'
+import { useState, type CSSProperties } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { useCapabilities, useShare, useShareWrite } from '@/data/hooks'
@@ -7,7 +6,7 @@ import type { SharePeriod } from '@/data/repo/types'
 import { formatDate } from '@/domain/format'
 import type { Athlete, AthleteShare } from '@/domain/types'
 import { currentLocale } from '@/i18n'
-import { Button, Card, Field, Input, Segmented } from '@/ui'
+import { Button, Card, Field, Input, QrCode, Segmented } from '@/ui'
 import { publicOrigin } from '@/native/platform'
 
 /**
@@ -35,16 +34,6 @@ function kindOf(share: AthleteShare | null | undefined): PeriodKind {
   if (share.fromDate) return 'custom'
   const found = (Object.keys(DAYS) as Array<keyof typeof DAYS>).find((k) => DAYS[k] === share.periodDays)
   return found ?? '1y'
-}
-
-function QrCode({ text, label }: { text: string; label: string }) {
-  const src = useMemo(() => {
-    const qr = qrcode(0, 'M')
-    qr.addData(text)
-    qr.make()
-    return qr.createDataURL(6, 2)
-  }, [text])
-  return <img src={src} alt={label} width={196} height={196} style={{ alignSelf: 'center', imageRendering: 'pixelated', background: '#fff', borderRadius: 8 }} />
 }
 
 export function ShareCard({ athlete }: { athlete: Athlete }) {
