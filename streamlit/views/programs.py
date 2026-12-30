@@ -197,7 +197,7 @@ def _program(gym_id: str, program: dict[str, Any], owner: bool, catalogue: dict[
         for day in days:
             day_id = str(day["id"])
             is_next = following is not None and fmt.integer(day.get("position")) == following
-            st.markdown(f"**{fmt.md(programs.day_label(day))}**" + (" — η επόμενη" if is_next else ""))
+            st.markdown(f"**{fmt.md(programs.day_label(day))}**" + (" — :blue[η επόμενη]" if is_next else ""))
             for item in day.get("items") or []:
                 line = st.container(horizontal=True, vertical_alignment="center", wrap=False)
                 line.markdown(f"- {fmt.md(_item_line(item, catalogue, group_names))}", width="stretch")

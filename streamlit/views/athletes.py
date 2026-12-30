@@ -408,7 +408,7 @@ def _last_session_section(
     if (session.get("status") or "") == "active":
         day = fmt.parse_local_date(session.get("local_date"))
         st.caption(
-            "Σε εξέλιξη: "
+            ":blue[Σε εξέλιξη]: "
             + fmt.md(_attribution(names, session.get("logged_by"), day, today))
         )
         if st.button("Συνέχεια προπόνησης", key="athlete_edit_session", type="primary"):

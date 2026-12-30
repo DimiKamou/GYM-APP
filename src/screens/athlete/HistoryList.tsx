@@ -77,7 +77,7 @@ const liveBadge: CSSProperties = {
   fontWeight: 700,
   letterSpacing: 'var(--th-label-tracking)',
   textTransform: 'uppercase',
-  color: 'var(--th-accent)',
+  color: 'var(--th-signal)',
 }
 
 export function HistoryList({ sessions, progress, memberships, onOpen, emptyHint }: HistoryListProps) {

@@ -183,6 +183,13 @@ describe('theme text pairs', () => {
   })
 })
 
+describe('the signal colour is read as text', () => {
+  it.each(['daylight', 'slate'] as const)('%s signal clears AA on --th-surface-3', (name) => {
+    const ratio = contrastRatio(tokenValue(name, '--th-signal'), tokenValue(name, '--th-surface-3'))
+    expect(ratio as number).toBeGreaterThanOrEqual(CONTRAST_AA)
+  })
+})
+
 describe('themes bind their tokens to the right selectors', () => {
   // The keys can all be present and correct while the browser applies none of them.
   it.each(['daylight', 'slate'] as const)('%s binds exactly the expected selectors', (name) => {

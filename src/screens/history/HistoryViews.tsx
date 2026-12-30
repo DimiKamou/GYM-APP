@@ -303,7 +303,7 @@ export function MonthCalendar({
                 style={{
                   ...dayCell,
                   opacity: inMonth ? 1 : 0.3,
-                  outline: day === today ? '2px solid var(--th-brand)' : undefined,
+                  outline: day === today ? '2px solid var(--th-signal)' : undefined,
                   outlineOffset: -4,
                 }}
               >

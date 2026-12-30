@@ -105,7 +105,7 @@ export function ProgramCard({ athlete }: { athlete: Athlete }) {
                 {t('programs.order')}: {assignment.data.sequence.join('-')}
               </p>
               {next ? (
-                <p style={{ ...muted, color: 'var(--th-ink)' }}>
+                <p style={{ ...muted, color: 'var(--th-signal)' }}>
                   {t('programs.nextDay', { day: dayLabel(t('programs.day'), next.day.position, next.day.name) })}
                 </p>
               ) : null}
@@ -166,7 +166,7 @@ export function ProgramCard({ athlete }: { athlete: Athlete }) {
           <div data-testid="athlete-program" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
             <strong>
               {program.name}
-              {program.id === current?.id ? ` · ${t('programs.inUse')}` : ''}
+              {program.id === current?.id ? <span style={{ color: 'var(--th-signal)' }}> · {t('programs.inUse')}</span> : null}
             </strong>
             {program.days.map((day) => {
               const label = dayLabel(t('programs.day'), day.position, day.name)
@@ -175,7 +175,7 @@ export function ProgramCard({ athlete }: { athlete: Athlete }) {
                 <div key={day.id} style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
                   <span style={{ fontWeight: 700, fontSize: 'var(--th-text-sm)' }}>
                     {label}
-                    {isNext ? ` — ${t('programs.next')}` : ''}
+                    {isNext ? <span style={{ color: 'var(--th-signal)' }}> — {t('programs.next')}</span> : null}
                   </span>
                   {day.items.length === 0 ? <p style={muted}>{t('programs.noItems')}</p> : null}
                   {day.items.map((item) => {

@@ -176,7 +176,7 @@ export function SessionHeader({
               {t('log.loggedBy')} {loggedByName ?? t('common.unassigned')}
             </span>
             {creditedToName ? (
-              <span style={{ color: 'var(--th-accent)' }}>
+              <span style={{ color: 'var(--th-signal)' }}>
                 · {t('log.creditedTo')} {creditedToName}
               </span>
             ) : null}

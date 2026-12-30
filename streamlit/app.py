@@ -96,14 +96,18 @@ html { font-size: 17px; }
   [data-testid="stMainBlockContainer"], .block-container { max-width: 960px; }
 }
 
+/* Streamlit writes a primary button in white, whatever the primary colour is:
+   2.6:1 on this orange. Dark on it is 7.5:1. */
+[data-testid^="stBaseButton-primary"], [data-testid^="stBaseButton-primary"] * { color: #140A02 !important; }
+
 /* The exercise being logged (views/log.py, key log_active_card): one card on
    the screen is open, and it is found at a glance between sets. */
 .st-key-log_active_card, .st-key-log_active_card_2 {
-  border: 3px solid #D9692B !important;
-  background: #FFF6EE;
-  box-shadow: 0 2px 10px rgba(217, 105, 43, 0.18);
+  border: 3px solid #FF7A1A !important;
+  background: #151312;
+  box-shadow: 0 2px 10px rgba(255, 122, 26, 0.18);
 }
-.st-key-log_active_card h3, .st-key-log_active_card_2 h3 { color: #B4501A; margin: 0; padding: 0; font-size: 1.25rem; }
+.st-key-log_active_card h3, .st-key-log_active_card_2 h3 { color: #FF7A1A; margin: 0; padding: 0; font-size: 1.25rem; }
 
 /* While a tap is being written, Streamlit fades the whole page and leaves the
    cards about to change on screen as grey ghosts; on the gym's tablet that read
@@ -126,8 +130,8 @@ body:has([data-stale="true"])::after {
   z-index: 1000;
   padding: 10px 18px;
   border-radius: 999px;
-  background: #2E2A26;
-  color: #FFFFFF;
+  background: #2DD4BF;
+  color: #0B0A0C;
   font-size: 1rem;
   box-shadow: 0 2px 10px rgba(0, 0, 0, 0.25);
   pointer-events: none;

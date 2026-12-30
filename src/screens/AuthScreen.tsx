@@ -50,7 +50,7 @@ const mutedText: CSSProperties = { ...bodyText, color: 'var(--th-muted)' }
 const stack: CSSProperties = { display: 'flex', flexDirection: 'column', gap: 12 }
 
 const inviteLink: CSSProperties = {
-  color: 'var(--th-accent)',
+  color: 'var(--th-signal)',
   fontWeight: 600,
   alignSelf: 'flex-start',
   minHeight: 44,

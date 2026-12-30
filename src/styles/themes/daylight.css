@@ -33,6 +33,9 @@
   --th-brand-ink: #FFFFFF; /* 5.62:1 on the fill */
   --th-brand-soft: #FFEDE0; /* brand on it: 4.94:1 */
 
+  /* ---- signal ---- turquoise, as in Night: information, never a button. */
+  --th-signal: #0F6B64; /* 5.53:1 */
+
   /* ---- avatar ---- */
   --th-avatar-bg: #FFEDE0;
   --th-avatar-ink: #9A3412; /* 6.42:1 */

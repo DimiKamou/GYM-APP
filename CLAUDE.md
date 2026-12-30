@@ -34,7 +34,9 @@ feature is.
 - **PowerHouse Night (dark) is the default theme, Day its light pair.** Pure token files; the ids stay
   `slate` / `daylight` because stored preferences say so. 60-30-10: black 60, orange 30 as tint or outline (`--th-brand*`:
   tabs, selections, avatars, charts), 10 the same orange **filled** (`--th-accent*`: the primary action
-  only). No purple: the gym asked for black and orange. A second solid-orange button on one screen is a bug.
+  only). The third colour is turquoise (`--th-signal`), for what the app *tells* (live, next,
+  today, links), never a button. No purple: the gym asked for black and orange. Streamlit carries the same
+  palette in both copies of `.streamlit/config.toml`. A second solid-orange button on one screen is a bug.
 - **Screens with more than one subject are tabs** (`Tabs` + `useTabParam` in `src/ui/`), `?tab=` replaced,
   never pushed. The athlete's briefing card stays above the tabs: the five-second read is never a tab away.
 - **Soft delete everywhere, undo instead of confirm.** No DELETE policy exists in the schema. Confirm dialogs

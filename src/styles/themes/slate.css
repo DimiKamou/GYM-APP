@@ -39,6 +39,10 @@
   --th-brand-ink: #140A02;  /* 7.50:1 on the fill */
   --th-brand-soft: #2E1A0C; /* brand on it: 6.34:1 — selected chips and segments */
 
+  /* ---- signal ---- turquoise: what the app tells you (live, next, today, a link), never a
+     button. Orange is what you press. */
+  --th-signal: #2DD4BF; /* 8.68:1 */
+
   /* ---- avatar ---- */
   --th-avatar-bg: #33200F;
   --th-avatar-ink: #FFB27A; /* 8.79:1 */

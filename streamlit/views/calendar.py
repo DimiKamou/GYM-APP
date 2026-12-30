@@ -383,7 +383,7 @@ def render() -> None:
         rows = by_day.get(day.isoformat(), [])
         heading = f"{_DAY_NAMES[offset]} {day.day}/{day.month}"
         if day == today:
-            heading += " · σήμερα"
+            heading += " · :blue[σήμερα]"
         st.subheader(heading)
         if not rows:
             st.caption("Κενή μέρα.")
