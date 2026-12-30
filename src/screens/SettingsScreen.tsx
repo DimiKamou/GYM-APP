@@ -27,6 +27,7 @@ import type {
 } from '@/domain/types'
 import { Button, Card, Field, Icon, Input, Screen, Segmented } from '@/ui'
 import { AccountActions } from '@/screens/account/AccountActions'
+import { InstallShareCard } from '@/screens/account/InstallShareCard'
 import { Preferences } from '@/screens/account/Preferences'
 import { readBackend, SyncStatus, useFlushOutbox } from '@/ui/SyncStatus'
 
@@ -420,6 +421,8 @@ export function SettingsScreen() {
       </Section>
 
       <Preferences />
+
+      <InstallShareCard />
 
       {/* What this install is, in the two facts a coach can act on: which backend holds their
           work, and whether anything is still waiting to reach it. */}
