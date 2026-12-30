@@ -55,6 +55,7 @@ import { FIELD_SEQUENCE, fieldKey, fieldValue, type SetField } from '@/screens/l
 import { LoadOldDaySheet, ProgramDayOffer, dayLabel } from '@/screens/log/StartFrom'
 import { SaveAsProgramSheet } from '@/screens/log/SaveAsProgram'
 import { useSessionMemo, type OldSet } from '@/screens/log/sessionMemo'
+import { EditSessionSheet, PastWorkoutActions, useRemoveWorkout } from '@/screens/log/EditSession'
 import { RecentWorkouts } from '@/screens/history/HistoryViews'
 import { useHistory, workoutsBefore, type Workout } from '@/screens/history/workouts'
 import { useMuscleIndex } from '@/screens/log/ExercisePicker'
@@ -247,13 +248,9 @@ function withSessionRpe(notes: string | null, rpe: number): string {
 }
 
 /**
- * The screen owns its own toast provider.
- *
- * Deleting a set is undoable rather than confirmed, and the undo lives in a toast — so this
- * screen cannot work without one. Mounting it here rather than assuming one higher up means
- * the guarantee is local: `useToast` throws when it is missing, and a white-screened Log is a
- * coach standing at a rack with nothing to write on. Nesting inside an app-wide provider, if
- * one is added later, is harmless — the nearest provider wins for this subtree.
+ * Brings a toast provider so it stands alone in a test: deleting a set is undoable, and
+ * `useToast` throws without one. In the app the one in App.tsx is used, so the undo of a
+ * deleted workout outlives this screen.
  */
 export function LogScreen() {
   // Keyed by the workout: switching athletes in a group session is a fresh screen, so nothing of
@@ -293,6 +290,8 @@ function LogScreenBody() {
   const [measures, setMeasures] = useState<Record<Uuid, 'reps' | 'time'>>({})
   const [oldDayOpen, setOldDayOpen] = useState(false)
   const [saveAsOpen, setSaveAsOpen] = useState(false)
+  const [editOpen, setEditOpen] = useState(false)
+  const removeWorkout = useRemoveWorkout()
   const [filling, setFilling] = useState(false)
   const [memo, updateMemo] = useSessionMemo(sessionId)
   const { gym } = useAuth()
@@ -690,6 +689,15 @@ function LogScreenBody() {
     updateSession.mutate({ sessionId, athleteId, patch: { title: title === '' ? null : title } })
   }
 
+  /** Off this sheet and on to the next athlete's tab, or this athlete's page; undo comes back here. */
+  async function removeSession(): Promise<void> {
+    if (!session) return
+    const next = neighbourOf(openSessions.list, session.id)
+    const back = `/log/${session.id}`
+    if (!(await removeWorkout(session, () => navigate(back)))) return
+    navigate(next ? `/log/${next.sessionId}` : `/athletes/${session.athleteId}`, { replace: true })
+  }
+
   async function finish(payload: FinishPayload): Promise<void> {
     if (!session || !sessionId || !athleteId) return
     const standing = briefing.data?.latestNote ?? null
@@ -917,6 +925,8 @@ function LogScreenBody() {
             locale={locale}
             onBack={goBack}
             onTitleChange={renameSession}
+            onEdit={() => setEditOpen(true)}
+            onRemove={() => void removeSession()}
           />
           </>
         }
@@ -950,7 +960,9 @@ function LogScreenBody() {
       >
         {/* Always on top: the last three workouts before this one, one tap each. */}
         {history ? (
-          <RecentWorkouts workouts={before} ctx={history.ctx} names={history.names} label={t('history.lastThree')} />
+          <RecentWorkouts workouts={before} ctx={history.ctx} names={history.names} label={t('history.lastThree')}
+            action={(w, close) => <PastWorkoutActions session={w.session} onClose={close} />}
+          />
         ) : null}
 
         {session.blocks.length === 0 ? (
@@ -1022,6 +1034,8 @@ function LogScreenBody() {
         locale={locale}
         onSelect={chooseExercise}
       />
+
+      <EditSessionSheet open={editOpen} onClose={() => setEditOpen(false)} session={session} />
 
       <FinishSheet
         open={finishOpen}

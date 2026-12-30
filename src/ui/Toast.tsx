@@ -64,7 +64,16 @@ const DEFAULT_DURATION = 6000
 /** More than this on screen at once is noise; the oldest goes. */
 const MAX_VISIBLE = 3
 
+/**
+ * One for the whole app, in App.tsx: deleting a workout leaves its screen, and an undo that went
+ * with the screen is no undo. A screen may still bring its own, to stand alone in a test; inside
+ * another provider it steps aside.
+ */
 export function ToastProvider({ children }: { children: ReactNode }) {
+  return useContext(ToastContext) ? <>{children}</> : <ToastRoot>{children}</ToastRoot>
+}
+
+function ToastRoot({ children }: { children: ReactNode }) {
   const [toasts, setToasts] = useState<ToastRecord[]>([])
   const nextId = useRef(1)
   const timers = useRef(new Map<number, ReturnType<typeof setTimeout>>())

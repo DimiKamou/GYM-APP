@@ -898,6 +898,14 @@ export function createLocalRepo(
         touch(session, at)
       }),
 
+    restoreSession: (gymId, sessionId) =>
+      write(gymId, (db, at) => {
+        const session = db.sessions.find((s) => s.id === sessionId)
+        if (!session) return false
+        session.deletedAt = null
+        touch(session, at)
+      }),
+
     addBlock: (gymId, sessionId, blockId, exerciseId, position, extras) =>
       write(gymId, (db, at) => {
         if (!live(db.sessions).some((s) => s.id === sessionId)) return false

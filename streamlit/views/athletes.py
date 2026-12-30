@@ -472,7 +472,7 @@ def _last_session_section(
 
     def _open(workout: dict[str, Any]):
         row = workout["session"]
-        label = "Συνέχεια" if (row.get("status") or "") == "active" else "Άνοιγμα για αλλαγές"
+        label = "Συνέχεια" if (row.get("status") or "") == "active" else "✏️ Επεξεργασία"
         return label, lambda: _reopen_session(gym_id, row)
 
     history.boxes(workouts, names, today, key="athlete_recent", action=_open)

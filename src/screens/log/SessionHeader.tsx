@@ -35,6 +35,8 @@ export interface SessionHeaderProps {
   locale: Locale
   onBack: () => void
   onTitleChange: (title: string) => void
+  onEdit: () => void
+  onRemove: () => void
 }
 
 const topRow: CSSProperties = { display: 'flex', alignItems: 'center', gap: 10 }
@@ -73,7 +75,7 @@ const metaRow: CSSProperties = {
 
 const statsRow: CSSProperties = {
   display: 'flex',
-  alignItems: 'baseline',
+  alignItems: 'center',
   gap: 16,
   marginTop: 8,
 }
@@ -137,6 +139,8 @@ export function SessionHeader({
   locale,
   onBack,
   onTitleChange,
+  onEdit,
+  onRemove,
 }: SessionHeaderProps) {
   const { t } = useTranslation()
   const [title, setTitle] = useState(session.title ?? '')
@@ -187,6 +191,10 @@ export function SessionHeader({
             ) : null}
           </div>
         </div>
+
+        <button type="button" className="th-tap" onClick={onEdit} aria-label={t('log.editWorkout')} style={backButton}>
+          <Icon name="edit" size={18} />
+        </button>
       </div>
 
       <Input
@@ -229,6 +237,16 @@ export function SessionHeader({
             {setCount}
           </span>
         </span>
+        {/* A row away from the pencil and the back arrow, so no thumb reaching for those meets it. */}
+        <button
+          type="button"
+          className="th-tap"
+          onClick={onRemove}
+          aria-label={t(session.status === 'active' ? 'log.cancelWorkout' : 'log.deleteWorkout')}
+          style={{ ...backButton, marginLeft: 'auto', color: 'var(--th-danger)' }}
+        >
+          <Icon name="trash" size={18} />
+        </button>
       </div>
     </div>
   )

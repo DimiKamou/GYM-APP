@@ -950,7 +950,7 @@ def _reschedule(session: dict[str, Any], day: date, tz: Any) -> dict[str, Any]:
 def _date_control(gym_id: str, session: dict[str, Any], day: date, today: date) -> None:
     """«📅 Άλλη μέρα»: the workout — and every exercise added to it — goes on the
     day picked, for a session logged late. In the open, under the athlete's
-    name, because «Επεξεργασία προπόνησης» at the bottom was never found."""
+    name, because it is what a late log needs first."""
     session_id = str(session["id"])
     with st.popover("📅 Άλλη μέρα", key=f"log_day_pop_{session_id}"):
         picked = st.date_input(
@@ -2831,7 +2831,10 @@ def _edit_session(
     """
     session_id = str(session["id"])
 
-    with st.expander("Επεξεργασία προπόνησης"):
+    active = (session.get("status") or "") == "active"
+    remove = "Ακύρωση προπόνησης" if active else "Διαγραφή προπόνησης"
+
+    with st.expander(f"✏️ Επεξεργασία / 🗑️ {remove}"):
         with st.form("log_edit_session"):
             title = st.text_input(
                 "Τίτλος",
@@ -2898,7 +2901,7 @@ def _edit_session(
 
         st.divider()
         st.caption("Η διαγραφή είναι αναστρέψιμη — η προπόνηση φεύγει από τις οθόνες, δεν σβήνεται.")
-        if st.button("Διαγραφή προπόνησης", key="log_delete_session"):
+        if st.button(f"🗑️ {remove}", key="log_delete_session"):
             try:
                 removed = _soft_delete(gym_id, "sessions", [session_id])
             except Exception as exc:
@@ -3357,6 +3360,8 @@ def _workout(gym_id: str, athlete: dict[str, Any], session: dict[str, Any]) -> N
     )
     # Side by side they cut each other's labels to «📅 Άλλη μ…» on a phone.
     _date_control(gym_id, session, day or today, today)
+    # Up here: at the bottom, under every exercise, nobody found it.
+    _edit_session(gym_id, session, names, today)
     _save_as_program(gym_id, athlete, session)
 
     try:
@@ -3539,8 +3544,6 @@ def _workout(gym_id: str, athlete: dict[str, Any], session: dict[str, Any]) -> N
         # merged into must not be offered again under the old one.
         {canonical.get(raw, raw) for raw in raw_ids},
     )
-    _edit_session(gym_id, session, names, today)
-
     st.divider()
     logged = sum(len(value) for value in by_block.values())
     st.caption(

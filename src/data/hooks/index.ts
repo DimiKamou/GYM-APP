@@ -13,7 +13,14 @@
 
 import { useCallback, useRef, useState } from 'react'
 
-import { useDeleteSet, useRestoreSet, type SetRef } from '@/data/hooks/useSession'
+import {
+  useDeleteSession,
+  useDeleteSet,
+  useRestoreSession,
+  useRestoreSet,
+  type SessionRef,
+  type SetRef,
+} from '@/data/hooks/useSession'
 import type { WriteState } from '@/data/repo/types'
 
 export * from '@/data/hooks/useAthletes'
@@ -93,3 +100,12 @@ export function useUndoableSetDelete(): UndoableDelete<SetRef> {
   })
 }
 export * from '@/data/hooks/useGym'
+/** Delete a workout, get an undo back: the same row returns, with its sets and their authors. */
+export function useUndoableSessionDelete(): UndoableDelete<SessionRef> {
+  const remove = useDeleteSession()
+  const restore = useRestoreSession()
+  return useUndoableDelete<SessionRef>({
+    remove: (ref) => remove.mutateAsync(ref),
+    restore: (ref) => restore.mutateAsync(ref),
+  })
+}

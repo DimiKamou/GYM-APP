@@ -1113,6 +1113,8 @@ def test_deleting_the_workout_does_not_start_another_one() -> None:
     state.reset()
     before = len(state.STORE["sessions"])
     at = open_log()
+    check("an open workout is cancelled, a finished one deleted",
+          button(at, "log_delete_session").label == "🗑️ Ακύρωση προπόνησης", button(at, "log_delete_session").label)
     button(at, "log_delete_session").click().run()
     raise_on_exception(at)
 
@@ -2301,7 +2303,7 @@ def test_no_past_workout_no_section() -> None:
     at = open_log()
     labels = [e.label for e in at.expander]
     check("a first workout has nothing to summarise",
-          not any("προπόνησ" in label and label != "Επεξεργασία προπόνησης" for label in labels),
+          not any("προπόνησ" in label and not label.startswith("✏️ Επεξεργασία") for label in labels),
           str(labels))
 
 

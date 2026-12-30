@@ -238,8 +238,7 @@ function names(exercise: Exercise, _locale?: Locale): { primary: string; seconda
 }
 
 /**
- * The screen owns its own `ToastProvider`, exactly as the Log and Calendar screens do: the undo
- * that stands in for a confirm dialog has to be mounted inside the route that fires it.
+ * Brings a `ToastProvider` so it stands alone in a test; in the app the one in App.tsx is used.
  */
 export function LibraryScreen() {
   return (
