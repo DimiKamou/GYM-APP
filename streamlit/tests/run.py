@@ -2960,7 +2960,7 @@ def test_a_programme_day_starts_the_workout_from_programmes() -> None:
     before = len(state.rows("sessions"))
     at = open_screen(PROGRAMS_DRIVER, **{"programs_open": program})
     body = "\n".join(_lines(at))
-    check("the day the order expects next says so", "Ημέρα 1 · Στήθος** — η επόμενη" in body, body[:700])
+    check("the day the order expects next says so", "Ημέρα 1 · Στήθος** — :blue[η επόμενη]" in body, body[:700])
     press(at, f"prog_start_{days[1]['id']}")
     made = state.rows("sessions")
     check("one workout, for the programme's athlete", len(made) == before + 1
@@ -3033,7 +3033,7 @@ def test_the_athlete_sheet_keeps_his_programmes() -> None:
     check("a trainer sees the programme on the sheet", any("Πρόγραμμα Α" in l and "σε χρήση" in l for l in labels),
           str(labels))
     body = "\n".join(_lines(at))
-    check("with its days and what each prescribes", "Ημέρα 1 · Στήθος** — η επόμενη" in body
+    check("with its days and what each prescribes", "Ημέρα 1 · Στήθος** — :blue[η επόμενη]" in body
           and "3×12 · 60 kg" in body, body[:900])
     before = len(state.rows("sessions"))
     press(at, f"prog_start_{days[1]['id']}")

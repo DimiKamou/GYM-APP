@@ -197,7 +197,7 @@ export function WelcomeScreen() {
 
       <Link
         to="/join"
-        style={{ color: 'var(--th-accent)', fontWeight: 600, minHeight: 44, display: 'flex', alignItems: 'center' }}
+        style={{ color: 'var(--th-signal)', fontWeight: 600, minHeight: 44, display: 'flex', alignItems: 'center' }}
       >
         {t('welcome.trainerInstead')}
       </Link>

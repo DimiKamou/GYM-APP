@@ -101,7 +101,7 @@ const TONE: Record<SyncState, { color: string; icon: IconName }> = {
   local: { color: 'var(--th-muted)', icon: 'offline' },
   failed: { color: 'var(--th-danger)', icon: 'alert' },
   offline: { color: 'var(--th-warning)', icon: 'offline' },
-  sending: { color: 'var(--th-accent)', icon: 'timer' },
+  sending: { color: 'var(--th-signal)', icon: 'timer' },
   pending: { color: 'var(--th-warning)', icon: 'clock' },
   saved: { color: 'var(--th-success)', icon: 'check' },
 }

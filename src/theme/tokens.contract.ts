@@ -26,6 +26,7 @@ export const THEME_TOKEN_GROUPS = {
   ],
   accent: ['--th-accent', '--th-accent-ink', '--th-accent-soft'],
   brand: ['--th-brand', '--th-brand-ink', '--th-brand-soft'],
+  signal: ['--th-signal'],
   avatar: ['--th-avatar-bg', '--th-avatar-ink'],
   semantic: [
     '--th-danger',

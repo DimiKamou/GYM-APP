@@ -27,7 +27,7 @@ const mutedText: CSSProperties = {
 }
 
 const linkStyle: CSSProperties = {
-  color: 'var(--th-accent)',
+  color: 'var(--th-signal)',
   fontWeight: 600,
   alignSelf: 'flex-start',
   minHeight: 44,

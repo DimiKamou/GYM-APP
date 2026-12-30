@@ -3342,10 +3342,9 @@ def _workout(gym_id: str, athlete: dict[str, Any], session: dict[str, Any]) -> N
     st.header(fmt.md(str(athlete.get("full_name") or fmt.EMPTY)))
     day = fmt.parse_local_date(session.get("local_date"))
     st.markdown(
-        "**"
+        "**:blue[Σε εξέλιξη] · "
         + fmt.md(
-            "Σε εξέλιξη · "
-            + fmt.author_of(names, session.get("logged_by"))
+            fmt.author_of(names, session.get("logged_by"))
             + " · "
             + (fmt.format_day(day, today) if day else fmt.EMPTY)
         )

@@ -60,7 +60,7 @@ const bodyText: CSSProperties = {
 const mutedText: CSSProperties = { ...bodyText, color: 'var(--th-muted)' }
 
 const linkStyle: CSSProperties = {
-  color: 'var(--th-accent)',
+  color: 'var(--th-signal)',
   fontWeight: 600,
   alignSelf: 'flex-start',
   minHeight: 44,

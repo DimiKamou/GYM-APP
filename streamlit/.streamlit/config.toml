@@ -2,18 +2,26 @@
 # container. `../.streamlit/config.toml` at the repository root is the same file
 # for Streamlit Community Cloud, which only looks there. Change both together.
 #
-# The palette is TrainHub's own Daylight theme, lifted from
-# src/styles/themes/daylight.css, so the pilot and the PWA are recognisably the
+# The palette is TrainHub's own Night theme, lifted from
+# src/styles/themes/slate.css, so the pilot and the PWA are recognisably the
 # same product rather than two apps that happen to share a database.
 
 [theme]
-# Stated, not inferred: without it a phone set to dark mode gets Streamlit's
-# dark base, and these five warm-paper colours land on it as unreadable pairs.
-base = "light"
-backgroundColor = "#F4F0E7"
-secondaryBackgroundColor = "#FFFFFF"
-textColor = "#25231D"
-primaryColor = "#5E7355"
+base = "dark"
+backgroundColor = "#0B0A0C"
+secondaryBackgroundColor = "#24201D"
+textColor = "#F6F1EC"
+primaryColor = "#FF7A1A"
+# Turquoise is what the app tells you (links, notes, «η επόμενη»); orange is what you press.
+linkColor = "#2DD4BF"
+blueColor = "#2DD4BF"
+blueTextColor = "#2DD4BF"
+blueBackgroundColor = "#0E2A28"
+yellowBackgroundColor = "#2B2408"
+borderColor = "#4A403A"
+# On black a box a shade lighter than the card is invisible between sets.
+showWidgetBorder = true
+chartCategoricalColors = ["#FF7A1A", "#2DD4BF", "#FACC15", "#60A5FA", "#F472B6", "#22C55E"]
 
 [browser]
 gatherUsageStats = false

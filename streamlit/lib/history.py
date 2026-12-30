@@ -398,7 +398,7 @@ def _card_html(workout: dict[str, Any], names: dict[str, str], today: date) -> s
         f"<div class='th-wk-who'>{escape(who)}</div>",
     ]
     if str(session.get("status") or "") == "active":
-        parts.append("<div class='th-wk-who'>σε εξέλιξη</div>")
+        parts.append("<div class='th-wk-live'>σε εξέλιξη</div>")
     if title:
         parts.append(f"<div class='th-wk-who'>{escape(title)}</div>")
     parts += [
@@ -452,7 +452,7 @@ def boxes(
         "<style>"
         f"{cards}{{align-items:stretch !important}}"
         f"{cards} > div,{cards} [class*='_card']{{min-width:0;flex:1 1 0;height:auto}}"
-        f"{cards} [class*='_card']{{position:relative;padding:.6rem;background:rgba(255,255,255,.45)}}"
+        f"{cards} [class*='_card']{{position:relative;padding:.6rem;background:#151312}}"
         # Streamlit pulls a markdown block up by a paragraph margin: the last
         # line ran over the card's border.
         f"{cards} [data-testid='stMarkdownContainer']{{margin-bottom:0 !important}}"
@@ -463,6 +463,7 @@ def boxes(
         ".th-wk{font-size:.8rem;line-height:1.3;overflow-wrap:anywhere}"
         ".th-wk-day{font-size:1rem;font-weight:700}"
         ".th-wk-who{opacity:.7}"
+        ".th-wk-live{color:#2DD4BF}"
         ".th-wk-ex{margin-top:.4rem;opacity:.85}"
         ".th-wk-sets{font-weight:700}"
         "</style>",
@@ -526,7 +527,7 @@ def month_grid(
         "line-height:1.5rem;min-height:1.5rem}"
         f".st-key-{key}_cal .th-cal-day{{text-align:center;line-height:2.75rem;min-height:2.75rem}}"
         f".st-key-{key}_cal .th-cal-day.out{{opacity:.3}}"
-        f".st-key-{key}_cal .th-cal-day.today{{outline:2px solid #5b7553;outline-offset:-4px;border-radius:.5rem}}"
+        f".st-key-{key}_cal .th-cal-day.today{{outline:2px solid #2DD4BF;outline-offset:-4px;border-radius:.5rem}}"
         # Streamlit pulls a markdown block up by a paragraph margin, which in a
         # row that scrolls its overflow cut the weekday letters down to a dash.
         f".st-key-{key}_cal div:has(> .th-cal-head),.st-key-{key}_cal div:has(> .th-cal-day)"
