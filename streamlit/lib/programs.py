@@ -505,6 +505,29 @@ def items_from_workout(
     return out
 
 
+def items_from_past(workout: dict[str, Any]) -> list[dict[str, Any]]:
+    """items_from_workout for a workout of lib/history.py: what was done that day.
+
+    An exercise opened and never lifted is left out, and a folded duplicate goes
+    in as the row it was folded into — as «Φόρτωσε από παλιά προπόνηση» does.
+    """
+    done = {str(s.get("block_id")) for s in workout["sets"]}
+    known = workout.get("exercises") or {}
+    blocks = []
+    for block in workout["blocks"]:
+        if str(block["id"]) not in done:
+            continue
+        target = str((known.get(str(block.get("exercise_id"))) or {}).get("merged_into_id") or "")
+        blocks.append(dict(block, exercise_id=target) if target in known else block)
+    return items_from_workout(blocks, workout["sets"])
+
+
+def day_name_of(session: dict[str, Any]) -> str:
+    """The workout's title as a day's name, unless it only says which day it was."""
+    title = str(session.get("title") or "").strip()
+    return "" if title.startswith("Ημέρα ") else title[:60]
+
+
 def save_workout(
     gym_id: str,
     athlete_id: str,

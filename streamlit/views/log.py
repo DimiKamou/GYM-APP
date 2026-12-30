@@ -1011,8 +1011,7 @@ def _save_as_program(gym_id: str, athlete: dict[str, Any], session: dict[str, An
             name = st.text_input("Όνομα προγράμματος", max_chars=120, key=f"log_prog_save_name_{session_id}",
                                  placeholder=f"π.χ. {athlete.get('full_name') or ''} — Όγκος")
         day_name = st.text_input("Όνομα μέρας (προαιρετικό)", max_chars=60,
-                                 value=str(session.get("title") or "")[:60] if not str(
-                                     session.get("title") or "").startswith("Ημέρα ") else "",
+                                 value=programs.day_name_of(session),
                                  key=f"log_prog_save_day_{session_id}", placeholder="π.χ. Στήθος — Πλάτη")
         st.caption("Κάθε άσκηση μπαίνει με τα σετ που έγιναν και το καλύτερο σετ ως στόχο.")
         if st.button("Αποθήκευση ως πρόγραμμα", key=f"log_prog_save_go_{session_id}", type="primary"):

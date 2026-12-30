@@ -3,7 +3,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 
 import { useAuth } from '@/auth/useAuth'
-import { useAthletes, useCapabilities, useExercises, usePrograms, useProgramWrite, useStartProgramDay } from '@/data/hooks'
+import { useAthletes, useCapabilities, useExercises, usePrograms, useProgramWrite, useSaveWorkoutAsProgram, useStartProgramDay } from '@/data/hooks'
 import type { ProgramDayTree, ProgramTree } from '@/data/repo/types'
 import { parseDecimal } from '@/domain/parseDecimal'
 import { targetText } from '@/domain/recap'
@@ -12,6 +12,8 @@ import { currentLocale } from '@/i18n'
 import { Button, Card, Chip, EmptyState, Field, Icon, Input, Screen, Segmented, Sheet, Spinner, ToastProvider, useToast } from '@/ui'
 import { ExercisePicker, exerciseName } from '@/screens/log/ExercisePicker'
 import { dayLabel } from '@/screens/log/StartFrom'
+import { workoutHeading } from '@/screens/history/HistoryViews'
+import { blocksWithSets, useHistory, type Workout } from '@/screens/history/workouts'
 import { LibraryTabs } from '@/screens/library/LibraryTabs'
 import { todayIn } from '@/screens/calendar/WeekStrip'
 
@@ -74,6 +76,7 @@ function ProgramsBody() {
   const athletes = useAthletes()
   const exercises = useExercises()
   const write = useProgramWrite()
+  const saveWorkout = useSaveWorkoutAsProgram()
 
   const [creating, setCreating] = useState(false)
   const [picking, setPicking] = useState<ProgramDayTree | null>(null)
@@ -272,9 +275,15 @@ function ProgramsBody() {
         programs={programs.data ?? []}
         athleteName={athleteName}
         initialAthlete={focus}
-        busy={write.isPending}
-        onCreate={async (athleteId, name, copyOf) => {
-          const state = await write.mutateAsync({ kind: 'create', athleteId, name, copyOf })
+        busy={write.isPending || saveWorkout.isPending}
+        onCreate={async (athleteId, name, from) => {
+          const state =
+            from && 'session' in from
+              ? await saveWorkout.mutateAsync({ athleteId, blocks: blocksWithSets(from), programId: null, name }).then(
+                  () => 'saved' as const,
+                  () => 'failed' as const,
+                )
+              : await write.mutateAsync({ kind: 'create', athleteId, name, copyOf: from })
           if (state === 'failed') toast.show({ message: t('programs.writeFailed') })
           else setCreating(false)
         }}
@@ -403,6 +412,9 @@ function ItemForm({
   )
 }
 
+/** As many as the log's own list of old days goes back for, before it is a scroll and not a choice. */
+const PAST_WORKOUTS = 40
+
 function CreateSheet({
   open,
   onClose,
@@ -420,19 +432,21 @@ function CreateSheet({
   athleteName: ReadonlyMap<string, string>
   initialAthlete: string | null
   busy: boolean
-  onCreate: (athleteId: Uuid, name: string, copyOf: ProgramTree | null) => Promise<void>
+  onCreate: (athleteId: Uuid, name: string, from: ProgramTree | Workout | null) => Promise<void>
 }) {
   const { t } = useTranslation()
   const [athleteId, setAthleteId] = useState<string>(initialAthlete ?? '')
   const [name, setName] = useState('')
   const [copyId, setCopyId] = useState('')
+  const { history } = useHistory(athleteId || undefined)
+  const past = (history?.workouts ?? []).slice(0, PAST_WORKOUTS)
   const [error, setError] = useState<string | null>(null)
 
   async function create() {
     if (!athleteId) return setError(t('programs.forWhom'))
     if (name.trim() === '') return setError(t('programs.nameRequired'))
     setError(null)
-    await onCreate(athleteId, name, programs.find((p) => p.id === copyId) ?? null)
+    await onCreate(athleteId, name, past.find((w) => w.session.id === copyId) ?? programs.find((p) => p.id === copyId) ?? null)
     setName('')
     setCopyId('')
   }
@@ -453,7 +467,7 @@ function CreateSheet({
       <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
         <Field label={t('programs.forWhom')} required>
           {({ id }) => (
-            <select id={id} value={athleteId} onChange={(event) => setAthleteId(event.target.value)} style={selectStyle}>
+            <select id={id} value={athleteId} onChange={(event) => { setAthleteId(event.target.value); setCopyId('') }} style={selectStyle}>
               <option value="">—</option>
               {athletes.map((a) => (
                 <option key={a.id} value={a.id}>
@@ -470,11 +484,24 @@ function CreateSheet({
           {({ id }) => (
             <select id={id} value={copyId} onChange={(event) => setCopyId(event.target.value)} style={selectStyle}>
               <option value="">{t('programs.startEmpty')}</option>
-              {programs.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {`${p.name} — ${athleteName.get(p.athleteId ?? '') ?? t('programs.template')}`}
-                </option>
-              ))}
+              {history && past.length > 0 ? (
+                <optgroup label={t('programs.pastWorkouts')}>
+                  {past.map((w) => (
+                    <option key={w.session.id} value={w.session.id}>
+                      {workoutHeading(w, history.names, history.ctx.locale)}
+                    </option>
+                  ))}
+                </optgroup>
+              ) : null}
+              {programs.length > 0 ? (
+                <optgroup label={t('programs.title')}>
+                  {programs.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {`${p.name} — ${athleteName.get(p.athleteId ?? '') ?? t('programs.template')}`}
+                    </option>
+                  ))}
+                </optgroup>
+              ) : null}
             </select>
           )}
         </Field>
