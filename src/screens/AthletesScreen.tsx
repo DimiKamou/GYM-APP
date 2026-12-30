@@ -3,14 +3,16 @@ import { useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { useQueryClient } from '@tanstack/react-query'
 
-import { useGymId } from '@/auth/useAuth'
+import { useAuth, useGymId } from '@/auth/useAuth'
 import { keys } from '@/data/keys'
 import { useAthletes, useLastSessionDates, useRepo } from '@/data/hooks'
 import { formatDate } from '@/domain/format'
+import { groupByRecency, type Recency } from '@/domain/roster'
 import { matches } from '@/domain/text'
 import { currentLocale } from '@/i18n'
 import type { Athlete } from '@/domain/types'
 import { afterSheetClosed, Avatar, Button, Card, EmptyState, Icon, Input, Screen, Spinner } from '@/ui'
+import { todayIn } from '@/screens/calendar/WeekStrip'
 import { AthleteSheet } from '@/screens/athlete/AthleteSheet'
 
 /**
@@ -70,6 +72,16 @@ const goalStyle: CSSProperties = {
   whiteSpace: 'nowrap',
 }
 
+const groupStyle: CSSProperties = { display: 'flex', flexDirection: 'column', gap: 'var(--th-gap)' }
+
+const groupHeading: CSSProperties = {
+  margin: '6px 0 0',
+  fontSize: 'var(--th-text-xs)',
+  letterSpacing: 'var(--th-label-tracking)',
+  textTransform: 'uppercase',
+  color: 'var(--th-muted)',
+}
+
 const metaCol: CSSProperties = {
   display: 'flex',
   flexDirection: 'column',
@@ -90,6 +102,7 @@ export function AthletesScreen() {
   const locale = currentLocale()
   const navigate = useNavigate()
   const gymId = useGymId()
+  const { gym } = useAuth()
   const repo = useRepo()
   const client = useQueryClient()
 
@@ -104,6 +117,16 @@ export function AthletesScreen() {
   const filtered = useMemo(
     () => athletes.filter((athlete) => matches(athlete.fullName, search)),
     [athletes, search],
+  )
+
+  // In categories once every date is in: a name that moved between two of them under a thumb
+  // would open somebody else's sheet.
+  const groups = useMemo(
+    (): Array<{ recency: Recency | null; athletes: Athlete[] }> =>
+      filtered.every((a) => lastSessionByAthlete.has(a.id))
+        ? groupByRecency(filtered, lastSessionByAthlete, todayIn(gym?.timezone ?? ''))
+        : [{ recency: null, athletes: filtered }],
+    [filtered, lastSessionByAthlete, gym?.timezone],
   )
 
   const open = (athlete: Athlete) => navigate(`/athletes/${athlete.id}`)
@@ -175,36 +198,45 @@ export function AthletesScreen() {
         />
       ) : null}
 
-      {filtered.map((athlete) => {
-        const last = lastSessionByAthlete.get(athlete.id)
-        return (
-          <div key={athlete.id} onPointerDown={() => prefetch(athlete)}>
-            <Card onClick={() => open(athlete)}>
-              <span style={rowInner}>
-                <Avatar fullName={athlete.fullName} />
-                <span style={nameCol}>
-                  <span style={nameStyle}>{athlete.fullName}</span>
-                  <span style={goalStyle}>
-                    {athlete.planFocus ?? athlete.planPhase ?? t('athlete.goal')}
+      {groups.map((group) => (
+        <section key={group.recency ?? 'all'} style={groupStyle}>
+          {group.recency ? (
+            <h2 style={groupHeading}>
+              {t(`athletes.recency.${group.recency}`)} · <span className="num">{group.athletes.length}</span>
+            </h2>
+          ) : null}
+          {group.athletes.map((athlete) => {
+            const last = lastSessionByAthlete.get(athlete.id)
+            return (
+              <div key={athlete.id} onPointerDown={() => prefetch(athlete)}>
+                <Card onClick={() => open(athlete)}>
+                  <span style={rowInner}>
+                    <Avatar fullName={athlete.fullName} />
+                    <span style={nameCol}>
+                      <span style={nameStyle}>{athlete.fullName}</span>
+                      <span style={goalStyle}>
+                        {athlete.planFocus ?? athlete.planPhase ?? t('athlete.goal')}
+                      </span>
+                    </span>
+                    <span style={metaCol}>
+                      <span style={metaLabel}>{t('athletes.lastSession')}</span>
+                      {last ? (
+                        <span className="num" style={{ fontSize: 'var(--th-text-sm)', color: 'var(--th-ink)' }}>
+                          {formatDate(last, locale)}
+                        </span>
+                      ) : (
+                        <span style={{ fontSize: 'var(--th-text-sm)', color: 'var(--th-faint)' }}>
+                          {last === null ? t('athletes.noPrevious') : '—'}
+                        </span>
+                      )}
+                    </span>
                   </span>
-                </span>
-                <span style={metaCol}>
-                  <span style={metaLabel}>{t('athletes.lastSession')}</span>
-                  {last ? (
-                    <span className="num" style={{ fontSize: 'var(--th-text-sm)', color: 'var(--th-ink)' }}>
-                      {formatDate(last, locale)}
-                    </span>
-                  ) : (
-                    <span style={{ fontSize: 'var(--th-text-sm)', color: 'var(--th-faint)' }}>
-                      {last === null ? t('athletes.noPrevious') : '—'}
-                    </span>
-                  )}
-                </span>
-              </span>
-            </Card>
-          </div>
-        )
-      })}
+                </Card>
+              </div>
+            )
+          })}
+        </section>
+      ))}
 
       <AthleteSheet
         open={sheetOpen}

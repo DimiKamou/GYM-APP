@@ -2928,8 +2928,8 @@ def test_an_empty_workout_offers_the_next_day_of_the_programme() -> None:
     _fresh_workout_open()
     program, item, assignment = _seed_programme()
     at = open_log()
-    check("the programme is offered", "Πρόγραμμα Α" in texts(at), texts(at)[:500])
     step = at.selectbox(key=f"log_prog_step_{state.SESSION}")
+    check("the programme is offered", "Πρόγραμμα Α" in str(step.options), str(step.options))
     check("day 1 first", step.value == 0, str(step.value))
     press(at, "log_prog_start")
     blocks = state.rows("blocks", session_id=state.SESSION)
@@ -3074,6 +3074,94 @@ def test_a_programme_exercise_is_edited_in_place() -> None:
     check("a trainer reads it without ✏️", not [b for b in at.button if (b.key or "").startswith("prog_edit_item_")])
 
 
+def test_a_programme_is_offered_only_to_whom_it_is_for() -> None:
+    """One athlete's programme to that athlete, a general one to everyone."""
+    from lib import programs
+
+    state.reset()
+    athlete = state.STORE["athletes"][0]
+    other = dict(athlete, id="a-other", full_name="Άλεξ Δοκιμαστικός")
+    state.STORE["athletes"].append(other)
+    _seed_programme()
+    at = open_screen(PROGRAMS_DRIVER)
+    at.selectbox(key="prog_new_athlete").set_value("general").run()
+    at.text_input(key="prog_new_name").set_value("Για όλους")
+    button(at, "prog_new").click().run()
+    raise_on_exception(at)
+    made = [p for p in state.rows("programs") if p["name"] == "Για όλους"]
+    check("a general programme is made, for nobody and followed by nobody",
+          len(made) == 1 and not made[0].get("athlete_id") and len(state.rows("athlete_programs")) == 1, str(made))
+    day = programs.program_by_id(state.GYM, made[0]["id"])["days"][0]
+    programs.add_item(state.GYM, day, {"exercise_id": "e-bar", "equipment": "barbell", "sets": 5, "reps": 5})
+
+    at = open_screen(PROGRAMS_DRIVER)
+    everyone = [e.label for e in at.expander]
+    at.selectbox(key="prog_new_athlete").set_value("a-other").run()
+    raise_on_exception(at)
+    his = [e.label for e in at.expander]
+    check("with nobody picked, all of them", any("Πρόγραμμα Α" in l for l in everyone), str(everyone))
+    check("with another athlete picked, only the general one",
+          any("Για όλους" in l for l in his) and not any("Πρόγραμμα Α" in l for l in his), str(his))
+    options = at.selectbox(key="prog_new_source").options
+    check("nor is it offered to start from",
+          any("Για όλους" in o for o in options) and not any("Πρόγραμμα Α" in o for o in options), str(options))
+
+    at = open_athlete(athlete=other)
+    labels = [e.label for e in at.expander]
+    check("nor on another athlete's sheet",
+          any("Για όλους" in l and "γενικό" in l for l in labels) and not any("Πρόγραμμα Α" in l for l in labels),
+          str(labels))
+    before = len(state.rows("sessions"))
+    press(at, f"prog_start_{day['id']}")
+    session = state.rows("sessions")[-1]
+    check("and a general day starts that athlete's workout",
+          len(state.rows("sessions")) == before + 1 and session["athlete_id"] == "a-other", str(session))
+
+
+def test_an_empty_workout_offers_every_programme_of_the_athlete() -> None:
+    from lib import programs
+
+    state.reset()
+    state.STORE["blocks"], state.STORE["sets"] = [], []
+    athlete = state.STORE["athletes"][0]["id"]
+    _seed_programme()
+    for owner_id, name in ((athlete, "Δεύτερο"), (None, "Για όλους"), ("a-other", "Αλλουνού")):
+        made = programs.new_for_athlete(state.GYM, owner_id, name)
+        programs.add_item(state.GYM, programs.program_by_id(state.GYM, made)["days"][0],
+                          {"exercise_id": "e-bar", "equipment": "barbell", "sets": 3, "reps": 8})
+    at = open_log()
+    box = at.selectbox(key=f"log_prog_step_{state.SESSION}")
+    check("the next day is in brackets, then the rest, never another athlete's", list(box.options) == [
+        "Πρόγραμμα Α · Ημέρα 1 · Στήθος (η επόμενη)", "Πρόγραμμα Α · Ημέρα 2 · Πλάτη",
+        "Δεύτερο · Ημέρα 1", "Για όλους · Ημέρα 1 (γενικό)"], str(box.options))
+    box.set_value(2).run()
+    press(at, "log_prog_start")
+    session = state.rows("sessions", id=state.SESSION)[0]
+    check("another programme fills the workout", len(state.rows("blocks")) == 1, str(state.rows("blocks")))
+    check("and leaves the order where it was", session.get("program_step") is None
+          and not session.get("athlete_program_id"), str(session))
+
+
+def test_the_roster_is_in_categories() -> None:
+    from datetime import date as _date
+
+    from lib import roster
+
+    today = _date(2026, 12, 30)
+    people = [{"id": i} for i in "abcde"]
+    last = {"a": _date(2026, 11, 29), "b": _date(2026, 12, 30), "c": _date(2026, 12, 23), "d": _date(2026, 12, 22)}
+    check("by the last workout, most recent first",
+          [(t, [p["id"] for p in m]) for t, m in roster.grouped(people, last, today)] == [
+              ("Σήμερα", ["b"]), ("Τις τελευταίες 7 μέρες", ["c"]), ("Τον τελευταίο μήνα", ["d"]),
+              ("Πάνω από μήνα", ["a"]), ("Χωρίς προπόνηση ακόμα", ["e"])])
+    state.reset()
+    state.STORE["athletes"].append(dict(state.STORE["athletes"][0], id="a-new", full_name="Άλεξ Δοκιμαστικός"))
+    at = open_screen(ATHLETES_DRIVER, athlete=None)
+    body = "\n".join(_lines(at))
+    check("and on the screen, with how many", "Χωρίς προπόνηση ακόμα · 1" in body
+          and body.count("Άλεξ Δοκιμαστικός") == 1 and "τελευταία " in texts(at), texts(at)[:500])
+
+
 def test_the_order_wraps_round() -> None:
     from lib import programs
 
@@ -3090,16 +3178,22 @@ def test_the_athlete_sheet_makes_his_own_programme() -> None:
     from lib import programs
 
     state.reset()
-    other = programs.create_program(state.GYM, "Δύναμη", "someone-else")
-    programs.add_day(state.GYM, programs.program_by_id(state.GYM, other), "Α")
-    programs.add_day(state.GYM, programs.program_by_id(state.GYM, other), "Β")
+    programs.create_program(state.GYM, "Αλλουνού", "someone-else")
     at = open_athlete()
     athlete = state.STORE["athletes"][0]["id"]
     check("another athlete's programme is not offered to him",
           not [w for w in at.selectbox if w.key == f"athlete_prog_pick_{athlete}"])
+    general = programs.create_program(state.GYM, "Δύναμη")
+    programs.add_day(state.GYM, programs.program_by_id(state.GYM, general), "Α")
+    programs.add_day(state.GYM, programs.program_by_id(state.GYM, general), "Β")
+    at = open_athlete()
+    check("a general one is", at.selectbox(key=f"athlete_prog_pick_{athlete}").options == ["Δύναμη · γενικό"],
+          str(at.selectbox(key=f"athlete_prog_pick_{athlete}").options))
     key = f"athlete_prog_new_{athlete}"
+    check("nor to copy", "Αλλουνού" not in str(at.selectbox(key=f"{key}_source").options),
+          str(at.selectbox(key=f"{key}_source").options))
     at.text_input(key=f"{key}_name").set_value("Δύναμη · δική του")
-    at.selectbox(key=f"{key}_source").set_value(other)
+    at.selectbox(key=f"{key}_source").set_value(general)
     button(at, key).click().run()
     raise_on_exception(at)
     mine = [p for p in state.rows("programs") if p.get("athlete_id") == athlete]

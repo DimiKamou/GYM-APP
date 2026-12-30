@@ -399,6 +399,37 @@ describe('programmes and workouts, both ways', () => {
     expect((await repo.getSessionTree(GYM, made[0].id))?.blocks).toHaveLength(1)
   })
 
+  it('starts an empty workout from any of their programmes or a general one, never another athlete’s', async () => {
+    const store = programStoreOf(repo)
+    if (!store) throw new Error('local repo has no programmes')
+    const [first] = await repo.listExercises(GYM)
+    const other = (await repo.listAthletes(GYM)).find((a) => a.id !== NIKOS)
+    if (!other) throw new Error('one athlete in the seed')
+    for (const [who, name] of [[NIKOS, 'Δικό του'], [null, 'Για όλους'], [other.id, 'Αλλουνού']] as const) {
+      const id = await store.createForAthlete(GYM, who, name)
+      const made = (await store.list(GYM)).find((p) => p.id === id)
+      if (made) await store.addItem(GYM, made.days[0], { exerciseId: first.id, sets: 3, reps: 12 })
+    }
+    expect((await store.assignment(GYM, NIKOS))?.programId).toBeTruthy()
+
+    const sessionId = await newSession()
+    const host = renderLog(sessionId)
+    await settle()
+    const list = Array.from(host.querySelectorAll('select')).find((s) => textOf(s).includes('Δικό του')) as HTMLSelectElement
+    const options = Array.from(list.options).map((o) => o.text)
+    expect(options).toEqual(['Δικό του · Ημέρα 1 (η επόμενη)', 'Για όλους · Ημέρα 1 (γενικό)'])
+    await act(async () => {
+      list.value = '1'
+      list.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await click(buttonWithText(host, i18n.t('log.startDay')))
+    await settle()
+    const tree = await repo.getSessionTree(GYM, sessionId)
+    expect(tree?.blocks).toHaveLength(1)
+    // It fills the workout and moves no order: their own next day is still next.
+    expect(tree?.programStep ?? null).toBeNull()
+  })
+
   it('starts a new programme from one of the athlete’s past workouts', async () => {
     const store = programStoreOf(repo)
     if (!store) throw new Error('local repo has no programmes')

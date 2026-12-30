@@ -5,7 +5,7 @@ import { useTranslation } from 'react-i18next'
 import { useAuth } from '@/auth/useAuth'
 import { useAthletes, useCapabilities, useExercises, usePrograms, useProgramWrite, useSaveWorkoutAsProgram, useStartProgramDay } from '@/data/hooks'
 import type { ProgramDayTree, ProgramTree } from '@/data/repo/types'
-import { targetText, workoutGroups, workoutLines } from '@/domain/recap'
+import { programsFor, targetText, workoutGroups, workoutLines } from '@/domain/recap'
 import type { Uuid } from '@/domain/types'
 import { currentLocale } from '@/i18n'
 import { Button, Card, EmptyState, Field, Icon, Input, Screen, Sheet, Spinner, ToastProvider, useToast } from '@/ui'
@@ -18,9 +18,10 @@ import { LibraryTabs } from '@/screens/library/LibraryTabs'
 import { todayIn } from '@/screens/calendar/WeekStrip'
 
 /**
- * Προγράμματα (013): the owner writes a programme FOR one athlete (#31) — numbered days, each a
+ * Προγράμματα (013): the owner writes a programme for one athlete (#31), or a general one for
+ * everyone (no athlete) — numbered days, each a
  * list of exercises with sets, reps or seconds, and kilos — and the athlete's next workout
- * offers the next day of their order. Grouped under each athlete's name.
+ * offers the next day of their order. The general ones first, then under each athlete's name.
  *
  * Owner-only writes (RESTRICTIVE policies in 013); a trainer reads every programme here.
  * Removing is undo, not confirm, like everywhere else in the app.
@@ -69,6 +70,8 @@ function ProgramsBody() {
       toast.show({ message: t('programs.startFailed'), tone: 'danger' })
     }
   }
+  // A general programme has nobody to start for, unless the screen is open for one athlete.
+  const startFor = (program: ProgramTree) => program.athleteId ?? focus
   const caps = useCapabilities()
   const programs = usePrograms()
   const athletes = useAthletes()
@@ -85,12 +88,12 @@ function ProgramsBody() {
 
   const groups = useMemo(() => {
     const byAthlete = new Map<string, ProgramTree[]>()
-    for (const p of programs.data ?? []) {
-      if (focus && p.athleteId !== focus) continue
+    const all = programs.data ?? []
+    for (const p of focus ? programsFor(all, focus) : all) {
       const key = p.athleteId ?? ''
       byAthlete.set(key, [...(byAthlete.get(key) ?? []), p])
     }
-    return [...byAthlete.entries()].sort((a, b) => (athleteName.get(a[0]) ?? '').localeCompare(athleteName.get(b[0]) ?? '', 'el'))
+    return [...byAthlete.entries()].sort((a, b) => Number(a[0] !== '') - Number(b[0] !== '') || (athleteName.get(a[0]) ?? '').localeCompare(athleteName.get(b[0]) ?? '', 'el'))
   }, [programs.data, focus, athleteName])
 
   async function remove(table: 'programs' | 'program_days' | 'program_items', id: Uuid, message: string) {
@@ -141,7 +144,7 @@ function ProgramsBody() {
 
       {groups.map(([athleteId, list]) => (
         <section key={athleteId} style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-          <h2 style={heading}>{athleteName.get(athleteId) ?? t('programs.template')}</h2>
+          <h2 style={heading}>{athleteName.get(athleteId) ?? (athleteId === '' ? t('programs.generalTitle') : '—')}</h2>
           {list.map((program) => (
             <Card key={program.id}>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
@@ -174,14 +177,14 @@ function ProgramsBody() {
                       ) : null}
                     </div>
                     {day.items.length === 0 ? <p style={muted}>{t('programs.noItems')}</p> : null}
-                    {program.athleteId && day.items.length > 0 ? (
+                    {startFor(program) && day.items.length > 0 ? (
                       <Button
                         variant="secondary"
                         size="sm"
                         icon="dumbbell"
                         loading={startDay.isPending && startDay.variables?.day.id === day.id}
                         disabled={startDay.isPending}
-                        onClick={() => void start(program, day)}
+                        onClick={() => void start({ ...program, athleteId: startFor(program) }, day)}
                       >
                         {t('programs.startWorkout', { day: dayLabel(t('programs.day'), day.position, day.name) })}
                       </Button>
@@ -276,12 +279,13 @@ function ProgramsBody() {
         busy={write.isPending || saveWorkout.isPending}
         onCreate={async (athleteId, name, from) => {
           const state =
-            from && 'session' in from
+            // A past workout is only ever offered under its own athlete.
+            athleteId && from && 'session' in from
               ? await saveWorkout.mutateAsync({ athleteId, blocks: blocksWithSets(from), programId: null, name }).then(
                   () => 'saved' as const,
                   () => 'failed' as const,
                 )
-              : await write.mutateAsync({ kind: 'create', athleteId, name, copyOf: from })
+              : await write.mutateAsync({ kind: 'create', athleteId, name, copyOf: from && 'session' in from ? null : from })
           if (state === 'failed') toast.show({ message: t('programs.writeFailed') })
           else setCreating(false)
         }}
@@ -292,6 +296,9 @@ function ProgramsBody() {
 
 /** As many as the log's own list of old days goes back for, before it is a scroll and not a choice. */
 const PAST_WORKOUTS = 40
+
+/** «Για ποιον»: nobody in particular. Not an id, so it cannot be mistaken for one. */
+const GENERAL = 'general'
 
 function CreateSheet({
   open,
@@ -310,13 +317,17 @@ function CreateSheet({
   athleteName: ReadonlyMap<string, string>
   initialAthlete: string | null
   busy: boolean
-  onCreate: (athleteId: Uuid, name: string, from: ProgramTree | Workout | null) => Promise<void>
+  /** `athleteId` null: a general programme. */
+  onCreate: (athleteId: Uuid | null, name: string, from: ProgramTree | Workout | null) => Promise<void>
 }) {
   const { t } = useTranslation()
   const [athleteId, setAthleteId] = useState<string>(initialAthlete ?? '')
   const [name, setName] = useState('')
   const [copyId, setCopyId] = useState('')
-  const { history } = useHistory(athleteId || undefined)
+  const general = athleteId === GENERAL
+  const { history } = useHistory(general || !athleteId ? undefined : athleteId)
+  // One athlete's programme is not offered to another; a general one may start from anybody's.
+  const sources = general ? programs : programsFor(programs, athleteId)
   const past = (history?.workouts ?? []).slice(0, PAST_WORKOUTS)
   const [error, setError] = useState<string | null>(null)
 
@@ -325,7 +336,7 @@ function CreateSheet({
     return [history ? workoutHeading(w, history.names, history.ctx.locale) : null, groups].filter(Boolean).join(' · ')
   }
   const picked = past.find((w) => w.session.id === copyId)
-  const copied = programs.find((p) => p.id === copyId)
+  const copied = sources.find((p) => p.id === copyId)
   const preview =
     picked && history
       ? { heading: pastLabel(picked), lines: workoutLines(picked.blocks, picked.sets, history.ctx) }
@@ -342,7 +353,7 @@ function CreateSheet({
     if (!athleteId) return setError(t('programs.forWhom'))
     if (name.trim() === '') return setError(t('programs.nameRequired'))
     setError(null)
-    await onCreate(athleteId, name, picked ?? copied ?? null)
+    await onCreate(general ? null : athleteId, name, picked ?? copied ?? null)
     setName('')
     setCopyId('')
   }
@@ -365,6 +376,7 @@ function CreateSheet({
           {({ id }) => (
             <select id={id} value={athleteId} onChange={(event) => { setAthleteId(event.target.value); setCopyId('') }} style={selectStyle}>
               <option value="">—</option>
+              <option value={GENERAL}>{t('programs.generalOption')}</option>
               {athletes.map((a) => (
                 <option key={a.id} value={a.id}>
                   {a.name}
@@ -389,11 +401,11 @@ function CreateSheet({
                   ))}
                 </optgroup>
               ) : null}
-              {programs.length > 0 ? (
+              {sources.length > 0 ? (
                 <optgroup label={t('programs.title')}>
-                  {programs.map((p) => (
+                  {sources.map((p) => (
                     <option key={p.id} value={p.id}>
-                      {`${p.name} — ${athleteName.get(p.athleteId ?? '') ?? t('programs.template')}`}
+                      {`${p.name} — ${athleteName.get(p.athleteId ?? '') ?? t('programs.general')}`}
                     </option>
                   ))}
                 </optgroup>

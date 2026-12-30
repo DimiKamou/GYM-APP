@@ -226,7 +226,7 @@ export function createSupabasePrograms(): ProgramStore {
       }
       // Put in use at once, in the plain order of its days, unless the athlete already
       // follows one: then it waits to be chosen on their sheet.
-      if (!(await store.assignment(gymId, athleteId))) {
+      if (athleteId && !(await store.assignment(gymId, athleteId))) {
         await store.assign(gymId, athleteId, programId, days.map((d) => d.position))
       }
       return programId
@@ -243,16 +243,21 @@ export function createSupabasePrograms(): ProgramStore {
         .insert({ gym_id: gymId, program_id: program.id, position, name: name?.trim() || null })
       if (answer.error) return 'failed'
       // A plain order grows with the programme (1-2 → 1-2-3); a hand-written one is left alone.
-      if (program.athleteId) {
-        const current = await store.assignment(gymId, program.athleteId)
-        const plain = Array.from({ length: position - 1 }, (_, i) => i + 1)
-        if (current && current.programId === program.id && current.sequence.join() === plain.join()) {
-          await supabase
-            .from('athlete_programs')
-            .update({ sequence: [...plain, position] })
-            .eq('gym_id', gymId)
-            .eq('id', current.id)
-        }
+      // By programme, not by athlete: a general one may have several followers.
+      const plain = Array.from({ length: position - 1 }, (_, i) => i + 1)
+      const followers = await supabase
+        .from('athlete_programs')
+        .select('id, sequence')
+        .eq('gym_id', gymId)
+        .eq('program_id', program.id)
+        .is('deleted_at', null)
+      for (const row of followers.data ?? []) {
+        if ((row.sequence as number[]).join() !== plain.join()) continue
+        await supabase
+          .from('athlete_programs')
+          .update({ sequence: [...plain, position] })
+          .eq('gym_id', gymId)
+          .eq('id', row.id as string)
       }
       return 'saved'
     },

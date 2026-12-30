@@ -13,7 +13,7 @@ import {
   useStartProgramDay,
 } from '@/data/hooks'
 import type { ProgramDayTree, ProgramTree } from '@/data/repo/types'
-import { parseSequence, targetText } from '@/domain/recap'
+import { parseSequence, programsFor, targetText } from '@/domain/recap'
 import type { Athlete } from '@/domain/types'
 import { currentLocale } from '@/i18n'
 import { Button, Card, Chip, Field, Icon, Input } from '@/ui'
@@ -24,8 +24,8 @@ import { dayLabel } from '@/screens/log/StartFrom'
 
 /**
  * The athlete's programme on their sheet (013): which one they follow, in which order of days,
- * and the day their next workout will offer. Programmes belong to one athlete (#31), so only
- * theirs are offered here. The owner corrects an exercise's targets in place; days and new
+ * and the day their next workout will offer. Only theirs and the general ones are offered here,
+ * never another athlete's (#31). The owner corrects an exercise's targets in place; days and new
  * exercises are written on the Προγράμματα screen.
  *
  * Owner-only writes, as 013's RESTRICTIVE policies say; a trainer reads the same card.
@@ -55,7 +55,7 @@ export function ProgramCard({ athlete }: { athlete: Athlete }) {
   if (!caps.programs) return null
   const isOwner = membership?.role === 'owner'
   const exerciseOf = (id: string) => exercises.data?.find((e) => e.id === id)
-  const own = (programs.data ?? []).filter((p) => p.athleteId === athlete.id)
+  const own = programsFor(programs.data ?? [], athlete.id)
   const current = assignment.data ? own.find((p) => p.id === assignment.data?.programId) : undefined
 
   // Any coach may start a day: logging is everyone's, the forms are the owner's.
@@ -63,7 +63,7 @@ export function ProgramCard({ athlete }: { athlete: Athlete }) {
     setStartFailed(null)
     try {
       const sessionId = await startDay.mutateAsync({
-        program,
+        program: { ...program, athleteId: athlete.id },
         day,
         today: todayIn(gym?.timezone ?? ''),
         title: dayLabel(t('programs.day'), day.position, day.name),
@@ -129,7 +129,7 @@ export function ProgramCard({ athlete }: { athlete: Athlete }) {
                     })
                   }
                 >
-                  {p.name}
+                  {p.athleteId === null ? `${p.name} · ${t('programs.general')}` : p.name}
                 </Chip>
               ))}
             </div>
@@ -166,6 +166,7 @@ export function ProgramCard({ athlete }: { athlete: Athlete }) {
           <div data-testid="athlete-program" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
             <strong>
               {program.name}
+              {program.athleteId === null ? ` · ${t('programs.general')}` : ''}
               {program.id === current?.id ? <span style={{ color: 'var(--th-signal)' }}> · {t('programs.inUse')}</span> : null}
             </strong>
             {program.days.map((day) => {
@@ -186,7 +187,9 @@ export function ProgramCard({ athlete }: { athlete: Athlete }) {
                     ]
                       .filter(Boolean)
                       .join(' · ')
-                    return isOwner ? (
+                    // A general one is changed in Προγράμματα: from here it would look like
+                    // changing this athlete's alone.
+                    return isOwner && program.athleteId !== null ? (
                       <button
                         key={item.id}
                         type="button"

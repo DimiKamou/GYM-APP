@@ -4,6 +4,8 @@ import { monthWeeks, shiftLocalDate, weekdayOf } from '@/domain/calendar'
 import {
   itemsFromWorkout,
   nextProgramStep,
+  programDayChoices,
+  programsFor,
   stepForDay,
   parseSequence,
   setsSummary,
@@ -54,6 +56,39 @@ describe('the owner’s way of writing sets', () => {
 
   it('reads a held load as the kilos, then the time', () => {
     expect(singleOf(set(0, 20, null, { kind: 'duration', seconds: 45 }))).toBe('20 kg×45 δευτ.')
+  })
+})
+
+describe('what an empty workout can start from', () => {
+  const day = (position: number, filled = true) => ({ position, items: filled ? [1] : [] })
+  const programs = [
+    { id: 'gen', athleteId: null, days: [day(1)] },
+    { id: 'other', athleteId: 'maria', days: [day(1)] },
+    { id: 'a', athleteId: 'nikos', days: [day(1), day(2), day(3), day(4, false)] },
+    { id: 'b', athleteId: 'nikos', days: [day(1)] },
+  ]
+
+  it('offers the athlete their own programmes and the general ones, never another’s', () => {
+    expect(programsFor(programs, 'nikos').map((p) => p.id)).toEqual(['a', 'b', 'gen'])
+  })
+
+  it('lists the followed order first with its next step, then every other day that has exercises', () => {
+    const choices = programDayChoices(programsFor(programs, 'nikos'), { programId: 'a', sequence: [1, 2, 1] }, 1)
+    expect(choices.map((c) => [c.program.id, c.day.position, c.step, c.next])).toEqual([
+      ['a', 1, 0, false],
+      ['a', 2, 1, true],
+      ['a', 1, 2, false],
+      ['a', 3, null, false],
+      ['b', 1, null, false],
+      ['gen', 1, null, false],
+    ])
+  })
+
+  it('marks nothing as next for an athlete who follows no programme', () => {
+    expect(programDayChoices(programsFor(programs, 'maria'), null, 0).map((c) => [c.program.id, c.next])).toEqual([
+      ['other', false],
+      ['gen', false],
+    ])
   })
 })
 

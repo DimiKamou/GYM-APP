@@ -471,7 +471,7 @@ export function createLocalRepo(
             ...day.items.map((item) => ({ ...item, id: newId(), gymId, dayId, createdAt: at, deletedAt: null, createdBy: acting })),
           ]
         }
-        if (!assignmentOf(db, athleteId)) assignIn(db, gymId, athleteId, programId, days.map((d) => d.position), at)
+        if (athleteId && !assignmentOf(db, athleteId)) assignIn(db, gymId, athleteId, programId, days.map((d) => d.position), at)
         await save(db)
         return programId
       }),
@@ -489,10 +489,9 @@ export function createLocalRepo(
           ...(db.programDays ?? []),
           { id: newId(), gymId, programId: program.id, position, name: name?.trim() || null, createdAt: at, deletedAt: null, createdBy: acting },
         ]
-        const current = program.athleteId ? assignmentOf(db, program.athleteId) : null
         const plain = Array.from({ length: position - 1 }, (_, i) => i + 1)
-        if (current && current.programId === program.id && current.sequence.join() === plain.join()) {
-          current.sequence = [...plain, position]
+        for (const row of live(db.athletePrograms ?? [])) {
+          if (row.programId === program.id && row.sequence.join() === plain.join()) row.sequence = [...plain, position]
         }
       }),
     addItem: (gymId, day, input) =>
