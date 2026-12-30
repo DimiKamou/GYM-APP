@@ -384,6 +384,14 @@ describe('programmes and workouts, both ways', () => {
     expect(textOf(card)).toContain('σε χρήση')
     expect(textOf(card)).toMatch(/Ημέρα 1 — η επόμενη/)
     expect(textOf(card)).toMatch(/3×12 · 60\skg/)
+    // The owner corrects a target right here, and it reads back on the same card.
+    await click(buttonWithText(card as HTMLElement, '3×12'))
+    const sheet = document.querySelector('[role="dialog"]') as HTMLElement
+    const kilos = Array.from(sheet.querySelectorAll('input')).find((i) => i.value === '60') as HTMLInputElement
+    typeInto(kilos, '62,5')
+    await click(buttonWithText(sheet, i18n.t('common.save')))
+    await settle()
+    expect(textOf(card)).toMatch(/3×12 · 62,5\skg/)
     await click(buttonWithText(card as HTMLElement, 'Προπόνηση: Ημέρα 1'))
     await settle()
     const made = (await repo.listAthleteSessions(GYM, NIKOS)).filter((x) => !before.has(x.id))
@@ -407,6 +415,8 @@ describe('programmes and workouts, both ways', () => {
       source.value = sessionId
       source.dispatchEvent(new Event('change', { bubbles: true }))
     })
+    // Seen before it is made: every exercise of that day, with what was lifted.
+    expect(sheet.querySelectorAll('[data-testid="source-preview"] p')).toHaveLength(tree?.blocks.length ?? 0)
     typeInto(sheet.querySelector('input') as HTMLInputElement, '1η Προπόνηση')
     await click(buttonWithText(sheet, i18n.t('programs.create')))
     await settle()

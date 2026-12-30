@@ -6,12 +6,13 @@
  *   60 — black, faintly warm: --th-bg, the cards, the surface steps.
  *   30 — orange (--th-brand*): the active tab and its indicator, selected chips and segments,
  *        avatars, the chart bars and lines, the ember glow at the top of the page.
- *   10 — purple (--th-accent*): the primary button and the keypad's commit key, nothing else.
- *        One purple thing per screen is the thumb's target.
+ *   10 — the same orange, filled (--th-accent*): the primary button and the keypad's commit
+ *        key, nothing else. The 30 is an outline or a tint; one solid slab of orange per screen
+ *        is the thumb's target. (It was purple until the gym asked for black and orange only.)
  *
  * Also bound to bare `:root`, so the first paint is the brand before ThemeProvider stamps.
  * Contract: every property here is in src/theme/tokens.contract.ts, and nothing else may be.
- * Contrast figures are measured WCAG 2.1 ratios against --th-surface-3 #241F27 unless stated.
+ * Contrast figures are measured WCAG 2.1 ratios against --th-surface-3 #24201D unless stated.
  */
 
 :root,
@@ -19,22 +20,22 @@
   /* ---- surfaces (60) ---- */
   --th-bg: #0B0A0C;
   --th-bg-image: radial-gradient(130% 70% at 50% -12%, #3A1C0A 0%, #170F0B 42%, #0B0A0C 70%);
-  --th-surface: #151316;
-  --th-surface-2: #1C191E;
-  --th-surface-3: #241F27;
-  --th-ink: #F6F1EC;   /* 14.38:1 */
-  --th-muted: #ADA3A8; /* 6.37:1 */
-  --th-faint: #9C9197; /* 5.30:1 */
-  --th-line: #2E2830;
-  --th-line-soft: #1F1B21;
+  --th-surface: #151312;
+  --th-surface-2: #1C1917;
+  --th-surface-3: #24201D;
+  --th-ink: #F6F1EC;   /* 14.40:1 */
+  --th-muted: #ADA59F; /* 6.66:1 */
+  --th-faint: #9C938D; /* 5.37:1 */
+  --th-line: #302A26;
+  --th-line-soft: #1F1B19;
 
-  /* ---- accent (10) — purple ---- white on it is 2.8:1; the ink is near-black. */
-  --th-accent: #A78BFA;     /* 5.93:1 as text */
-  --th-accent-ink: #140A22; /* 7.04:1 on the fill */
-  --th-accent-soft: #2A1D45; /* accent on it: 5.67:1 */
+  /* ---- accent (10) — orange, filled ---- white on it is 2.6:1; the ink is near-black. */
+  --th-accent: #FF7A1A;     /* 6.20:1 as text */
+  --th-accent-ink: #140A02; /* 7.50:1 on the fill */
+  --th-accent-soft: #2E1A0C; /* accent on it: 6.34:1 */
 
   /* ---- brand (30) — orange ---- */
-  --th-brand: #FF7A1A;      /* 6.19:1 */
+  --th-brand: #FF7A1A;      /* 6.20:1 */
   --th-brand-ink: #140A02;  /* 7.50:1 on the fill */
   --th-brand-soft: #2E1A0C; /* brand on it: 6.34:1 — selected chips and segments */
 
@@ -43,24 +44,24 @@
   --th-avatar-ink: #FFB27A; /* 8.79:1 */
 
   /* ---- semantic ---- */
-  --th-danger: #FF5C6C;      /* 5.42:1 */
+  --th-danger: #FF5C6C;      /* 5.39:1 */
   --th-danger-ink: #140A02;  /* 6.52:1 on the fill */
   --th-danger-soft: #3A1820; /* danger on it: 5.26:1 */
-  --th-success: #22C55E;     /* 7.13:1 */
-  --th-warning: #FACC15;     /* 10.61:1 */
+  --th-success: #22C55E;     /* 7.09:1 */
+  --th-warning: #FACC15;     /* 10.55:1 */
 
   /* ---- category ---- `lower` is pink, not orange: orange is the brand's own colour here. */
-  --th-cat-upper: #60A5FA;    /* 6.39:1 */
-  --th-cat-lower: #F472B6;    /* 6.13:1 */
-  --th-cat-core: #C084FC;     /* 6.15:1 */
-  --th-cat-cardio: #22C55E;   /* 7.13:1 */
-  --th-cat-mobility: #FACC15; /* 10.61:1 */
+  --th-cat-upper: #60A5FA;    /* 6.36:1 */
+  --th-cat-lower: #F472B6;    /* 6.10:1 */
+  --th-cat-core: #22D3EE;     /* 8.94:1 */
+  --th-cat-cardio: #22C55E;   /* 7.09:1 */
+  --th-cat-mobility: #FACC15; /* 10.55:1 */
 
   /* ---- appointment type ---- */
-  --th-appt-personal: #FF7A1A;   /* 6.19:1 — the brand orange */
-  --th-appt-assessment: #22D3EE; /* 8.99:1 */
-  --th-appt-group: #F472B6;      /* 6.13:1 */
-  --th-appt-program: #60A5FA;    /* 6.39:1 */
+  --th-appt-personal: #FF7A1A;   /* 6.20:1 — the brand orange */
+  --th-appt-assessment: #22D3EE; /* 8.94:1 */
+  --th-appt-group: #F472B6;      /* 6.10:1 */
+  --th-appt-program: #60A5FA;    /* 6.36:1 */
 
   /* ---- type ---- one grotesk, heavy for display: a gym, not a journal. */
   --th-font-display: 'Hanken Grotesk', system-ui, -apple-system, 'Segoe UI', sans-serif;

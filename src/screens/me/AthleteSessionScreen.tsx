@@ -5,8 +5,10 @@ import { useTranslation } from 'react-i18next'
 import { useAthletePortal } from '@/data/hooks'
 import { blockEquipment, sessionAuthorId, sessionSets, sessionVolume } from '@/domain/analytics'
 import { formatDate, formatSet, formatVolume } from '@/domain/format'
+import { workoutGroups } from '@/domain/recap'
 import { currentLocale } from '@/i18n'
 import type { Exercise, Uuid, WorkoutSet } from '@/domain/types'
+import { useRecapContext } from '@/screens/history/workouts'
 import { Button, Card, EmptyState, Icon, Screen, Spinner } from '@/ui'
 import { exerciseName } from '@/screens/progress/ProgressSection'
 import { byPosition } from '@/screens/me/portal'
@@ -109,6 +111,8 @@ export function AthleteSessionScreen() {
     return { session, blocks, author, sets: allSets }
   }, [portal.data, sessionId])
 
+  const ctx = useRecapContext(portal.data ?? undefined)
+
   // A cold open (a shared link, a restored tab) has nothing behind it to pop.
   const goBack = () => (location.key === 'default' ? navigate('/me', { replace: true }) : navigate(-1))
 
@@ -147,7 +151,7 @@ export function AthleteSessionScreen() {
       {back}
       <div style={{ minWidth: 0 }}>
         <h1 className="display" style={titleStyle}>
-          {tree.session.title ?? t('log.title')}
+          {tree.session.title?.trim() || workoutGroups(tree.blocks.map((b) => b.block), tree.sets, ctx) || t('log.title')}
         </h1>
         <p style={meta}>
           <span className="num">{formatDate(tree.session.localDate, locale)}</span>

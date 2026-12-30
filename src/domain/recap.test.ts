@@ -10,6 +10,7 @@ import {
   singleOf,
   supersetPairs,
   targetText,
+  workoutGroups,
   workoutLines,
   type RecapContext,
 } from '@/domain/recap'
@@ -96,6 +97,18 @@ describe('a workout line', () => {
     expect(workoutLines([block('b1', { equipment: 'dumbbell' })], [set(0, 30, 10)], ctx)).toEqual([
       'Στήθος · Bench Press · Αλτήρες · 30×10',
     ])
+  })
+
+  it('names an untitled workout by the groups trained, once each, in order', () => {
+    const blocks = [block('b1'), block('b2', { muscleGroupId: 'mg2' }), block('b3')]
+    const done = (blockId: string) => ({ ...set(0, 20, 15), id: blockId, blockId })
+    expect(workoutGroups(blocks, blocks.map((b) => done(b.id)), ctx)).toBe('Στήθος · Τρικέφαλοι')
+    // Only what was done: an exercise opened and never lifted does not name the workout.
+    expect(workoutGroups(blocks, [done('b2')], ctx)).toBe('Τρικέφαλοι')
+    expect(workoutGroups(blocks, [], ctx)).toBeNull()
+    const many = ['A', 'B', 'C', 'D', 'E'].map((g, i) => block(`b${i}`, { muscleGroupId: g }))
+    const named = { ...ctx, groupNameOf: new Map(many.map((b) => [b.muscleGroupId as string, b.muscleGroupId as string])) }
+    expect(workoutGroups(many, many.map((b) => done(b.id)), named)).toBe('A · B · C +2')
   })
 
   it('counts a block toward the group it was logged for, and marks a superset', () => {

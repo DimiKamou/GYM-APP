@@ -312,7 +312,7 @@ def add_item(gym_id: str, day: dict[str, Any], values: dict[str, Any]) -> None:
 
 
 def update_item(gym_id: str, item_id: str, values: dict[str, Any]) -> None:
-    db.client().table("program_items").update(values).eq("gym_id", gym_id).eq("id", item_id).execute()
+    _reached(db.client().table("program_items").update(values).eq("gym_id", gym_id).eq("id", item_id).execute())
     forget()
 
 

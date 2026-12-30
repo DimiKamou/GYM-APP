@@ -4,8 +4,10 @@ import { useTranslation } from 'react-i18next'
 import type { ProgressData } from '@/data/repo/types'
 import { compareSessions, sessionAuthorId, sessionVolume } from '@/domain/analytics'
 import { formatDate, formatVolume } from '@/domain/format'
+import { workoutGroups } from '@/domain/recap'
 import { currentLocale } from '@/i18n'
 import type { Membership, Session, Uuid, WorkoutSet } from '@/domain/types'
+import { buildWorkouts, useRecapContext } from '@/screens/history/workouts'
 import { Card, EmptyState, Icon } from '@/ui'
 
 /**
@@ -105,6 +107,12 @@ export function HistoryList({ sessions, progress, memberships, onOpen, emptyHint
     return map
   }, [progress])
 
+  const ctx = useRecapContext(progress)
+  const groupsOf = useMemo(
+    () => new Map(progress ? buildWorkouts(progress).map((w) => [w.session.id, workoutGroups(w.blocks, w.sets, ctx)]) : []),
+    [progress, ctx],
+  )
+
   const nameOf = useMemo(() => {
     const names = new Map<Uuid, string>()
     for (const member of memberships) names.set(member.id, member.displayName)
@@ -125,16 +133,17 @@ export function HistoryList({ sessions, progress, memberships, onOpen, emptyHint
     <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--th-gap)' }} data-testid="history">
       {ordered.map((session) => {
         const volume = progress ? sessionVolume(setsBySession.get(session.id) ?? []) : null
+        const title = session.title?.trim() || groupsOf.get(session.id) || t('log.title')
         const author = nameOf.get(sessionAuthorId(session)) ?? null
         return (
           <Card
             key={session.id}
             onClick={() => onOpen(session.id)}
-            ariaLabel={`${formatDate(session.localDate, locale)} · ${session.title ?? t('log.title')} — ${t('athlete.openLog')}`}
+            ariaLabel={`${formatDate(session.localDate, locale)} · ${title} — ${t('athlete.openLog')}`}
           >
             <span style={row}>
               <span style={left}>
-                <span style={titleStyle}>{session.title ?? t('log.title')}</span>
+                <span style={titleStyle}>{title}</span>
                 <span style={metaStyle}>
                   <span className="num">{formatDate(session.localDate, locale)}</span>
                   {author ? (

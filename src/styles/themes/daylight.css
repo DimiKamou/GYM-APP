@@ -2,7 +2,7 @@
  * POWERHOUSE DAY — the light pair. (File and `daylight` id are historical; see slate.css.)
  *
  * The same 60-30-10 turned over: 60 a warm white, 30 orange (tabs, selections, avatars,
- * charts), 10 purple (the primary action). Neon orange cannot be text on white (#FF7A1A is
+ * charts), 10 the same orange filled (the primary action). Neon orange cannot be text on white (#FF7A1A is
  * 2.6:1), so the orange here is the burnt step of the same hue.
  *
  * Only active behind an explicit stamp — Night owns bare `:root`.
@@ -23,10 +23,10 @@
   --th-line: #EEE3D8;
   --th-line-soft: #F6EFE8;
 
-  /* ---- accent (10) — purple ---- */
-  --th-accent: #6D28D9; /* 6.19:1 as text */
-  --th-accent-ink: #FFFFFF; /* 6.71:1 on the fill */
-  --th-accent-soft: #EEE6FC;
+  /* ---- accent (10) — orange, filled ---- */
+  --th-accent: #B93D0A; /* 4.90:1 as text */
+  --th-accent-ink: #FFFFFF; /* 5.62:1 on the fill */
+  --th-accent-soft: #FFEDE0;
 
   /* ---- brand (30) — orange ---- */
   --th-brand: #B93D0A; /* 4.90:1 */
@@ -47,7 +47,7 @@
   /* ---- category ---- */
   --th-cat-upper: #1D4ED8; /* 5.84:1 */
   --th-cat-lower: #BE185D; /* 5.26:1 */
-  --th-cat-core: #7E22CE; /* 6.08:1 */
+  --th-cat-core: #0E7490; /* 4.67:1 */
   --th-cat-cardio: #137638; /* 4.98:1 */
   --th-cat-mobility: #925806; /* 5.05:1 */
 

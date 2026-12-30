@@ -3204,7 +3204,8 @@ def _load_offer(
         index = st.selectbox(
             "Ποια μέρα;",
             options=list(range(len(found))),
-            format_func=lambda i: recap.workout_heading(found[i]["session"], names, today),
+            format_func=lambda i: recap.workout_heading(
+                found[i]["session"], names, today, history.groups_in(found[i])),
             key=f"log_load_pick_{session_id}",
         )
         workout = found[int(index)]
