@@ -1,19 +1,19 @@
 import { useMemo, useState, type CSSProperties } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import type { NextDay } from '@/data/hooks'
+import type { ProgramTree } from '@/data/repo/types'
 import { shiftLocalDate } from '@/domain/calendar'
-import { targetText, workoutLines, type RecapContext } from '@/domain/recap'
+import { targetText, workoutLines, type ProgramDayChoice, type RecapContext } from '@/domain/recap'
 import type { LocalDate, Uuid } from '@/domain/types'
-import { Button, Card, Sheet } from '@/ui'
+import { Button, Card, Field, Sheet } from '@/ui'
 import { workoutHeading } from '@/screens/history/HistoryViews'
 import type { Workout } from '@/screens/history/workouts'
 
 /**
  * The two ways an empty workout can start already filled, both offers and never fences:
  *
- *  - **the programme's next day** (013): the step after the athlete's last programme workout,
- *    with every exercise's target. One tap fills it; the coach can still log anything else;
+ *  - **a programme day** (013): the step after the athlete's last programme workout is selected,
+ *    and the list has every other day of their programmes and of the general ones;
  *  - **an old day**: any workout of the last year, its exercises on the same tools, groups and
  *    supersets, nothing marked as done. Each set then starts on that day's set of the same
  *    number — a suggestion chip, never a prefilled value (see the Keypad).
@@ -21,31 +21,74 @@ import type { Workout } from '@/screens/history/workouts'
 
 const line: CSSProperties = { margin: 0, fontSize: 'var(--th-text-sm)', color: 'var(--th-muted)', lineHeight: 1.45 }
 
+const select: CSSProperties = {
+  minHeight: 44,
+  width: '100%',
+  borderRadius: 'var(--th-r-sm)',
+  border: '1px solid var(--th-line)',
+  background: 'var(--th-surface-2)',
+  color: 'var(--th-ink)',
+  padding: '0 10px',
+  fontSize: 'var(--th-text-md)',
+}
+
 export function ProgramDayOffer({
-  next,
+  choices,
   exerciseName,
   busy,
   onStart,
 }: {
-  next: NextDay
+  choices: readonly ProgramDayChoice<ProgramTree>[]
   exerciseName: (id: Uuid) => string
   busy: boolean
-  onStart: () => void
+  onStart: (choice: ProgramDayChoice<ProgramTree>) => void
 }) {
   const { t } = useTranslation()
-  const label = dayLabel(t('programs.day'), next.day.position, next.day.name)
+  // Null until touched, so the next day stays selected while the lists are still arriving.
+  const [picked, setPicked] = useState<number | null>(null)
+  const index = picked ?? choices.findIndex((c) => c.next)
+  const choice = choices[index]
+  const label = (c: ProgramDayChoice<ProgramTree>): string => {
+    const text = `${c.program.name} · ${dayLabel(t('programs.day'), c.day.position, c.day.name)}`
+    if (c.next) return `${text} (${t('programs.next')})`
+    return c.program.athleteId === null ? `${text} (${t('programs.general')})` : text
+  }
   return (
     <Card>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-        <strong>{t('log.nextFromProgram', { program: next.program.name, day: label })}</strong>
-        {next.day.items.map((item) => (
+        <Field label={t('log.fromProgram')}>
+          {({ id }) => (
+            <select
+              id={id}
+              value={index < 0 ? '' : String(index)}
+              onChange={(event) => setPicked(event.target.value === '' ? -1 : Number(event.target.value))}
+              style={select}
+            >
+              {index < 0 ? <option value="">{t('log.pickProgramDay')}</option> : null}
+              {choices.map((c, i) => (
+                <option key={`${c.day.id}-${c.step ?? 'x'}`} value={i}>
+                  {label(c)}
+                </option>
+              ))}
+            </select>
+          )}
+        </Field>
+        {choice?.day.items.map((item) => (
           <p key={item.id} className="num" style={line}>
             {exerciseName(item.exerciseId)} · {targetText(item)}
           </p>
         ))}
-        <Button variant="primary" icon="plus" loading={busy} disabled={busy || next.day.items.length === 0} onClick={onStart}>
-          {t('log.startDay')}
-        </Button>
+        {choice ? (
+          <Button
+            variant="primary"
+            icon="plus"
+            loading={busy}
+            disabled={busy || choice.day.items.length === 0}
+            onClick={() => onStart(choice)}
+          >
+            {t('log.startDay')}
+          </Button>
+        ) : null}
       </div>
     </Card>
   )

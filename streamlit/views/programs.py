@@ -1,10 +1,10 @@
-"""Προγράμματα — the owner writes each athlete's programme; every coach reads them.
+"""Προγράμματα — the owner writes the programmes; every coach reads them.
 
-A programme belongs to one athlete and is numbered days, each a list of
-exercises with what is prescribed: «Στήθος · Bench Press · Μπάρα · 3×12 · 60
-kg». It is made for someone, never in general — the gym's own rule — so the
-form starts with who it is for, and the list is read athlete by athlete. An
-empty workout of that athlete offers the next day (lib/programs.py).
+A programme is numbered days, each a list of exercises with what is
+prescribed: «Στήθος · Bench Press · Μπάρα · 3×12 · 60 kg». It is for one
+athlete, and offered to nobody else, or general, for everyone — so the form
+starts with who it is for, and the list follows. An empty workout offers the
+athlete's next day (lib/programs.py).
 
 Only the owner sees the forms. RLS refuses anyone else's write regardless
 (013's RESTRICTIVE policies), so hiding them is courtesy, not the guard.
@@ -23,6 +23,8 @@ _OPEN_KEY = "programs_open"
 # The one programme exercise open for editing; one at a time, so a sheet with five
 # programmes does not draw a form for every line of them.
 _EDIT_KEY = "programs_edit"
+# «Για ποιον»: nobody in particular. Not an id, so it cannot be mistaken for one.
+GENERAL = "general"
 
 
 def _restore(payload: dict[str, Any]) -> None:
@@ -191,7 +193,8 @@ def _program(gym_id: str, program: dict[str, Any], owner: bool, catalogue: dict[
     program_id = str(program["id"])
     title = str(program.get("name") or "")
     days = program.get("days") or []
-    label = f"📋 {title} · {len(days)} {'μέρα' if len(days) == 1 else 'μέρες'}" + (" · σε χρήση" if in_use else "")
+    label = f"📋 {title} · {len(days)} {'μέρα' if len(days) == 1 else 'μέρες'}"
+    label += (" · γενικό" if program.get("general") else "") + (" · σε χρήση" if in_use else "")
     following = _following_position(gym_id, program)
     with st.expander(label, expanded=st.session_state.get(_OPEN_KEY) == program_id):
         for day in days:
@@ -361,22 +364,26 @@ def render() -> None:
     athlete_names = {str(a["id"]): str(a.get("full_name") or "") for a in athlete_rows}
 
     if owner:
-        new_program_form(gym_id, athlete_names, found, key="prog_new")
+        chosen = new_program_form(gym_id, athlete_names, found, key="prog_new")
+        # The list follows the box: with one athlete picked, another's programmes
+        # under the form read as if they were theirs.
+        if chosen == GENERAL:
+            found = [p for p in found if not p.get("athlete_id")]
+        elif chosen:
+            found = programs.for_athlete(found, chosen)
     else:
         st.caption("Τα προγράμματα τα γράφει ο ιδιοκτήτης. Εδώ τα διαβάζεις· στον αθλητή φαίνεται ποιο ακολουθεί.")
 
     if not found:
         st.info("Κανένα πρόγραμμα ακόμα.")
         return
-    # Athlete by athlete, in the roster's order of names. A programme from
-    # before this rule, made for nobody, is listed last so it can be copied
-    # to someone or removed.
+    # The general ones first, then athlete by athlete, in the roster's order of names.
     by_athlete: dict[str, list[dict[str, Any]]] = {}
     for program in found:
         by_athlete.setdefault(str(program.get("athlete_id") or ""), []).append(program)
-    order = sorted(by_athlete, key=lambda a: (not a, fmt.fold(athlete_names.get(a, ""))))
+    order = sorted(by_athlete, key=lambda a: (a != "", fmt.fold(athlete_names.get(a, ""))))
     for athlete_id in order:
-        st.subheader(athlete_names.get(athlete_id) or ("Χωρίς αθλητή" if not athlete_id else "—"))
+        st.subheader(athlete_names.get(athlete_id) or ("Γενικά προγράμματα" if not athlete_id else "—"))
         for program in by_athlete[athlete_id]:
             _program(gym_id, program, owner, catalogue, group_names, athlete_names)
 
@@ -408,25 +415,28 @@ def new_program_form(
     found: list[dict[str, Any]],
     key: str,
     athlete_id: str | None = None,
-) -> None:
+) -> str | None:
     """«Νέο πρόγραμμα»: for whom, its name, and optionally what to start from.
 
     `athlete_id` fixes the athlete (the form on their own sheet). Starting from
-    another programme copies its days and kilos, the way a coach adjusts a
-    colleague's programme for a new athlete instead of retyping it. Starting
-    from one of the athlete's own workouts makes that day the programme's first.
+    a programme copies its days and kilos, to adjust instead of retyping: one of
+    the athlete's own or a general one, never another athlete's. A general one
+    may start from anybody's — that is how one athlete's becomes everyone's.
+    Starting from one of the athlete's own workouts makes that day the
+    programme's first. Returns who it is for, or GENERAL.
     """
     if athlete_id is None:
         # Outside the form: which workouts there are to start from depends on it.
         chosen = st.selectbox(
-            "Για ποιον αθλητή", options=sorted(athlete_names, key=lambda a: fmt.fold(athlete_names[a])),
-            format_func=lambda a: athlete_names.get(a, a), index=None, placeholder="Διάλεξε αθλητή",
+            "Για ποιον", options=[GENERAL] + sorted(athlete_names, key=lambda a: fmt.fold(athlete_names[a])),
+            format_func=lambda a: "🌐 Γενικό πρόγραμμα (για όλους)" if a == GENERAL else athlete_names.get(a, a),
+            index=None, placeholder="Διάλεξε αθλητή ή γενικό",
             key=f"{key}_athlete",
         )
     else:
         chosen = athlete_id
     past: dict[str, dict[str, Any]] = {}
-    if chosen:
+    if chosen and chosen != GENERAL:
         try:
             past = {str(s["id"]): s for s in history.recent_sessions(gym_id, str(chosen))}
         except Exception:
@@ -439,6 +449,10 @@ def new_program_form(
         # clear_on_submit also wipes a form that was refused.
         st.session_state[f"{key}_name"] = ""
         st.session_state[f"{key}_source"] = None
+    if chosen and chosen != GENERAL:
+        found = programs.for_athlete(found, str(chosen))
+    elif not chosen:
+        found = [p for p in found if not p.get("athlete_id")]
     sources = {str(p["id"]): p for p in found}
 
     def _source_label(source_id: str) -> str:
@@ -446,7 +460,8 @@ def new_program_form(
             session = past[source_id]
             return f"🏋️ {recap.workout_heading(session, coaches, today, session.get('groups') or '')}"
         program = sources[source_id]
-        whose = athlete_names.get(str(program.get("athlete_id") or ""))
+        general = program.get("general") or not program.get("athlete_id")
+        whose = "γενικό" if general else athlete_names.get(str(program["athlete_id"]))
         return f"📋 {program.get('name') or ''}" + (f" · {whose}" if whose else "")
 
     # Outside the form too: a form says nothing until it is sent, and what is in
@@ -465,28 +480,30 @@ def new_program_form(
                              key=f"{key}_name")
         submitted = st.form_submit_button("Δημιουργία", type="primary")
     if not submitted:
-        return
+        return chosen
     if not chosen:
-        st.error("Διάλεξε για ποιον αθλητή είναι.")
-        return
+        st.error("Διάλεξε για ποιον αθλητή είναι, ή «Γενικό πρόγραμμα».")
+        return chosen
     if not (name or "").strip():
         st.error("Γράψε όνομα.")
-        return
+        return chosen
     try:
         if source in past:
             workout = history.workout_of(gym_id, past[source])
             if workout is None:
                 st.error("Σε αυτή την προπόνηση δεν έγινε κανένα σετ.")
-                return
+                return chosen
             new_id, _ = programs.save_workout(
                 gym_id, str(chosen), programs.items_from_past(workout), None, name.strip(),
                 programs.day_name_of(past[source]))
         else:
-            new_id = programs.new_for_athlete(gym_id, str(chosen), name.strip(), sources.get(source or ""))
+            new_id = programs.new_for_athlete(
+                gym_id, None if chosen == GENERAL else str(chosen), name.strip(), sources.get(source or ""))
     except Exception as exc:
         st.error(f"Το πρόγραμμα δεν φτιάχτηκε: {exc}")
-        return
+        return chosen
     st.session_state[_OPEN_KEY] = new_id
     st.session_state[f"{key}_made"] = True
-    ui.notice(_NOTICE, "ok", f"Φτιάχτηκε το «{name.strip()}» για {athlete_names.get(str(chosen), '')}.")
+    ui.notice(_NOTICE, "ok", f"Φτιάχτηκε το «{name.strip()}» για "
+              + ("όλους." if chosen == GENERAL else f"{athlete_names.get(str(chosen), '')}."))
     st.rerun()

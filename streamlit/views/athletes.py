@@ -27,7 +27,7 @@ from typing import Any
 
 import streamlit as st
 
-from lib import db, fmt, gym, history, nav, programs, share, ui
+from lib import db, fmt, gym, history, nav, programs, roster, share, ui
 
 # Same count as the PWA's briefing card. Three lines is what a coach reads
 # standing up; the fourth is already scrolling.
@@ -58,6 +58,39 @@ def _athletes(gym_id: str) -> list[dict[str, Any]]:
         .data
         or []
     )
+
+
+_PAGE = 1000
+
+
+@st.cache_data(ttl=30, show_spinner=False)
+def _last_dates(gym_id: str) -> dict[str, date]:
+    """Athlete id -> the day of their latest workout."""
+    out: dict[str, date] = {}
+    start = 0
+    while True:
+        # PostgREST cuts an answer at 1000 rows and says nothing (CLAUDE.md): an
+        # athlete last seen past the cut would read as one who never trained.
+        rows = (
+            db.client()
+            .table("sessions")
+            .select("id, athlete_id, local_date")
+            .eq("gym_id", gym_id)
+            .is_("deleted_at", "null")
+            .order("local_date", desc=True)
+            .order("id", desc=True)
+            .range(start, start + _PAGE - 1)
+            .execute()
+            .data
+            or []
+        )
+        for row in rows:
+            day = fmt.parse_local_date(row.get("local_date"))
+            if day:
+                out.setdefault(str(row.get("athlete_id")), day)
+        if len(rows) < _PAGE:
+            return out
+        start += _PAGE
 
 
 @st.cache_data(ttl=30, show_spinner=False)
@@ -244,6 +277,7 @@ def _reopen_session(gym_id: str, session: dict[str, Any]) -> None:
             st.rerun()
 
     _last_session.clear()
+    _last_dates.clear()
     history.forget(gym_id, str((st.session_state.get("athlete") or {}).get("id") or ""))
     nav.open_workout(session_id)
     page = (st.session_state.get("pages") or {}).get("log")
@@ -329,24 +363,36 @@ def _roster(gym_id: str) -> None:
     if not athletes:
         st.info("Κανένας αθλητής ακόμα. Πρόσθεσε τον πρώτο πιο κάτω.")
     else:
-        for athlete in shown:
-            with st.container(border=True):
-                details, open_col, log_col = st.columns([6, 2, 3], vertical_alignment="center")
-                with details:
-                    st.markdown(f"**{fmt.md(athlete.get('full_name') or fmt.EMPTY)}**")
-                    phase = (athlete.get("plan_phase") or "").strip()
-                    if phase:
-                        st.caption(fmt.md(phase))
-                with open_col:
-                    if st.button("Άνοιγμα", key=f"athlete_open_{athlete['id']}"):
-                        _open_athlete(athlete)
-                with log_col:
-                    if st.button(
-                        "Νέα προπόνηση",
-                        key=f"athlete_log_{athlete['id']}",
-                        type="primary",
-                    ):
-                        _start_session(athlete)
+        today = gym.today(gym_id)
+        try:
+            last = _last_dates(gym_id)
+            groups = roster.grouped(shown, last, today)
+        except Exception:
+            # The categories are a help; the names are the screen.
+            last, groups = {}, [("", shown)]
+        for title, members in groups:
+            if title:
+                st.markdown(f"##### {title} · {len(members)}")
+            for athlete in members:
+                with st.container(border=True):
+                    details, open_col, log_col = st.columns([6, 2, 3], vertical_alignment="center")
+                    with details:
+                        st.markdown(f"**{fmt.md(athlete.get('full_name') or fmt.EMPTY)}**")
+                        day = last.get(str(athlete["id"]))
+                        about = [(athlete.get("plan_phase") or "").strip(),
+                                 f"τελευταία {fmt.format_day(day, today)}" if day else ""]
+                        if any(about):
+                            st.caption(fmt.md(" · ".join(part for part in about if part)))
+                    with open_col:
+                        if st.button("Άνοιγμα", key=f"athlete_open_{athlete['id']}"):
+                            _open_athlete(athlete)
+                    with log_col:
+                        if st.button(
+                            "Νέα προπόνηση",
+                            key=f"athlete_log_{athlete['id']}",
+                            type="primary",
+                        ):
+                            _start_session(athlete)
 
         st.caption("1 αθλητής" if len(shown) == 1 else f"{len(shown)} αθλητές")
 
@@ -455,15 +501,17 @@ def _athlete_programs(gym_id: str, athlete: dict[str, Any], mine: list[dict[str,
     names = {str(athlete["id"]): str(athlete.get("full_name") or "")}
     for program in mine:
         in_use = current is not None and str(current["id"]) == str(program["id"])
-        programs_view._program(gym_id, program, db.is_owner(), catalogue, group_names, names, in_use)
+        # A general one is read here and changed in Προγράμματα: from one athlete's
+        # sheet it would look like changing that athlete's alone.
+        owner = db.is_owner() and not program.get("general")
+        programs_view._program(gym_id, program, owner, catalogue, group_names, names, in_use)
 
 
 def _program_section(gym_id: str, athlete: dict[str, Any]) -> None:
     """The athlete's own programme and what comes next; the owner makes and assigns it.
 
-    Programmes are written for one athlete (lib/programs.py), so only this
-    athlete's are offered here, and a new one can be started from anyone's to
-    adjust instead of retyping it.
+    Only this athlete's programmes and the general ones are offered here
+    (lib/programs.py), never another athlete's.
     """
     if not programs.ready(gym_id):
         return
@@ -473,7 +521,7 @@ def _program_section(gym_id: str, athlete: dict[str, Any]) -> None:
         found = programs.programs(gym_id)
     except Exception:
         return
-    mine = [p for p in found if str(p.get("athlete_id") or "") == athlete_id]
+    mine = programs.for_athlete(found, athlete_id)
     current = next((p for p in found if row and str(p["id"]) == str(row["program_id"])), None)
     owner = db.is_owner()
     if not current and not owner and not mine:
@@ -514,7 +562,9 @@ def _program_section(gym_id: str, athlete: dict[str, Any]) -> None:
     with st.expander("Σειρά ημερών / αλλαγή προγράμματος"):
         picked = st.selectbox(
             "Πρόγραμμα", options=[str(p["id"]) for p in mine],
-            format_func=lambda pid: next(str(p.get("name") or "") for p in mine if str(p["id"]) == pid),
+            format_func=lambda pid: next(
+                f"{p.get('name') or ''}" + (" · γενικό" if p.get("general") else "")
+                for p in mine if str(p["id"]) == pid),
             index=next((i for i, p in enumerate(mine) if current and p["id"] == current["id"]), 0),
             key=f"athlete_prog_pick_{athlete_id}",
         )
@@ -925,6 +975,7 @@ def _remove_athlete(gym_id: str, athlete: dict[str, Any]) -> None:
 
             _athletes.clear()
             _last_session.clear()
+            _last_dates.clear()
             _notes.clear()
             st.session_state.pop(_CONFIRM_DELETE, None)
             # The sheet is about to describe a row that no longer exists, and

@@ -23,12 +23,14 @@ import {
   useUpdateSet,
   useUpdateBlock,
   useCapabilities,
-  useNextProgramDay,
+  useAssignment,
+  useProgramChoices,
   useProgramItems,
   type SetPatch,
 } from '@/data/hooks'
 import { blockEquipment } from '@/domain/analytics'
-import { setsSummary, supersetPairs, targetText } from '@/domain/recap'
+import { setsSummary, supersetPairs, targetText, type ProgramDayChoice } from '@/domain/recap'
+import type { ProgramTree } from '@/data/repo/types'
 import { sessionSets, sessionVolume } from '@/domain/analytics'
 import { formatDate, formatSet, formatWeight, type Locale } from '@/domain/format'
 import type { Block, Equipment, LastPerformance, SetKind, Uuid, WorkoutSet } from '@/domain/types'
@@ -301,7 +303,8 @@ function LogScreenBody() {
     () => (history && session ? workoutsBefore(history.workouts, session) : []),
     [history, session],
   )
-  const nextDay = useNextProgramDay(caps.programs && session?.blocks.length === 0 ? athleteId : undefined)
+  const assignment = useAssignment(caps.programs ? athleteId : undefined)
+  const programDays = useProgramChoices(caps.programs && session?.blocks.length === 0 ? athleteId : undefined)
   const programItems = useProgramItems(
     (session?.blocks ?? []).map((b) => b.programItemId).filter((id): id is Uuid => Boolean(id)),
   )
@@ -596,15 +599,15 @@ function LogScreenBody() {
     if (superset && !second) setPicker({ blockId: null, supersetId: superset, second: true })
   }
 
-  /** The programme's next day, every exercise in, each block remembering its item (013). */
-  async function startProgramDay(): Promise<void> {
-    if (!session || !sessionId || !athleteId || !nextDay) return
+  /** A programme day, every exercise in, each block remembering its item (013). */
+  async function startProgramDay({ program, day, step }: ProgramDayChoice<ProgramTree>): Promise<void> {
+    if (!session || !sessionId || !athleteId) return
     setFilling(true)
     try {
       const start = nextPosition(session.blocks)
       // Together: the outbox sends them as one batch, in this order.
       await Promise.all(
-        nextDay.day.items.map((item, offset) =>
+        day.items.map((item, offset) =>
           addBlock.mutateAsync({
             sessionId,
             blockId: newId(),
@@ -620,9 +623,11 @@ function LogScreenBody() {
         sessionId,
         athleteId,
         patch: {
-          athleteProgramId: nextDay.assignment.id,
-          programStep: nextDay.step,
-          title: session.title ?? dayLabel(t('programs.day'), nextDay.day.position, nextDay.day.name),
+          // Only a step of the followed order moves it; any other day just fills the workout.
+          ...(step !== null && assignment.data?.programId === program.id
+            ? { athleteProgramId: assignment.data.id, programStep: step }
+            : {}),
+          title: session.title ?? dayLabel(t('programs.day'), day.position, day.name),
         },
       })
     } finally {
@@ -950,12 +955,12 @@ function LogScreenBody() {
 
         {session.blocks.length === 0 ? (
           <>
-            {nextDay ? (
+            {programDays.length > 0 ? (
               <ProgramDayOffer
-                next={nextDay}
+                choices={programDays}
                 exerciseName={(id) => exerciseName(exerciseById.get(id), locale)}
                 busy={filling}
-                onStart={() => void startProgramDay()}
+                onStart={(choice) => void startProgramDay(choice)}
               />
             ) : null}
             {before.length > 0 ? (

@@ -29,7 +29,7 @@ import {
   type WriteState,
 } from '@/data/repo/types'
 import { newId } from '@/data/ids'
-import { itemsFromWorkout, nextProgramStep, stepForDay } from '@/domain/recap'
+import { itemsFromWorkout, nextProgramStep, programDayChoices, programsFor, stepForDay, type ProgramDayChoice } from '@/domain/recap'
 import type { AthleteProgram, AthleteShare, Block, LocalDate, ProgramItem, Uuid, WorkoutSet } from '@/domain/types'
 
 const NONE: SchemaCaps = { blockGroups: false, programs: false, sharePeriods: false }
@@ -98,6 +98,15 @@ export function useNextProgramDay(athleteId: Uuid | undefined): NextDay | null {
   return day ? { assignment: row, program, step, day } : null
 }
 
+/** Every programme day an empty workout for this athlete can start from, the next one marked. */
+export function useProgramChoices(athleteId: Uuid | undefined): ProgramDayChoice<ProgramTree>[] {
+  const programs = usePrograms()
+  const assignment = useAssignment(athleteId)
+  const next = useNextProgramDay(athleteId)
+  if (!athleteId || !programs.data || assignment.isPending) return []
+  return programDayChoices(programsFor(programs.data, athleteId), assignment.data ?? null, next?.step ?? -1)
+}
+
 export function useProgramItems(ids: readonly Uuid[]): UseQueryResult<ProgramItem[]> {
   const gymId = useGymId()
   const repo = useRepo()
@@ -112,7 +121,7 @@ export function useProgramItems(ids: readonly Uuid[]): UseQueryResult<ProgramIte
 }
 
 type ProgramAction =
-  | { kind: 'create'; athleteId: Uuid; name: string; copyOf?: ProgramTree | null }
+  | { kind: 'create'; athleteId: Uuid | null; name: string; copyOf?: ProgramTree | null }
   | { kind: 'rename'; programId: Uuid; name: string }
   | { kind: 'addDay'; program: ProgramTree; name?: string }
   | { kind: 'addItem'; day: ProgramDayTree; input: NewProgramItemInput }
@@ -165,6 +174,7 @@ export function useProgramWrite(): UseMutationResult<WriteState, Error, ProgramA
 // ---- a programme day straight into a workout, and a workout back into a programme ----
 
 export interface StartDayVars {
+  /** A general programme is passed with the athlete it is started for. */
   program: ProgramTree
   day: ProgramDayTree
   /** The gym's today, for "today's open workout". */

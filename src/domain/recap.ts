@@ -235,6 +235,56 @@ export function stepForDay(sequence: readonly number[], next: number, position: 
   return at < 0 ? null : at
 }
 
+interface OfferedDay {
+  position: number
+  items: readonly unknown[]
+}
+
+interface OfferedProgram {
+  id: Uuid
+  athleteId: Uuid | null
+  days: readonly OfferedDay[]
+}
+
+/** The athlete's own programmes, then the general ones (no athlete); never another athlete's. */
+export function programsFor<P extends Pick<OfferedProgram, 'athleteId'>>(programs: readonly P[], athleteId: Uuid): P[] {
+  return [...programs.filter((p) => p.athleteId === athleteId), ...programs.filter((p) => p.athleteId === null)]
+}
+
+export interface ProgramDayChoice<P extends OfferedProgram> {
+  program: P
+  day: P['days'][number]
+  /** Its step in the followed order; null fills the workout and moves no order. */
+  step: number | null
+  next: boolean
+}
+
+/**
+ * Every day an empty workout can start from: the followed programme step by step, the one its
+ * order expects marked `next`, then the other days of `offered`. `choices()` in
+ * streamlit/lib/programs.py is the same rule.
+ */
+export function programDayChoices<P extends OfferedProgram>(
+  offered: readonly P[],
+  assignment: { programId: Uuid; sequence: readonly number[] } | null,
+  nextStep: number,
+): ProgramDayChoice<P>[] {
+  const out: ProgramDayChoice<P>[] = []
+  const followed = offered.find((p) => p.id === assignment?.programId)
+  const sequence = followed ? (assignment?.sequence ?? []) : []
+  sequence.forEach((position, step) => {
+    const day = followed?.days.find((d) => d.position === position)
+    if (followed && day) out.push({ program: followed, day, step, next: step === nextStep })
+  })
+  for (const program of offered) {
+    for (const day of program.days) {
+      if (day.items.length === 0 || (program === followed && sequence.includes(day.position))) continue
+      out.push({ program, day, step: null, next: false })
+    }
+  }
+  return out
+}
+
 const MAX_PROGRAM_SETS = 20
 
 /** A programme item as the owner would write it: what was done, read back as a prescription. */

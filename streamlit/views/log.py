@@ -3271,39 +3271,43 @@ def _load_workout(gym_id: str, session_id: str, workout: dict[str, Any], today: 
 
 
 def _program_offer(gym_id: str, athlete_id: str, session: dict[str, Any]) -> bool:
-    """On an empty workout: the athlete's programme, its next day, one tap to fill it.
+    """On an empty workout: which programme day to fill it with, in one tap.
 
-    The next day is preselected, not imposed — the coach can pick another day
-    of the order or ignore the card and add exercises as always. Returns True
-    when a programme was offered.
+    The followed programme's next day is preselected, not imposed: the same list
+    has the athlete's other programmes and the general ones, and the coach can
+    ignore the card and add exercises as always. Returns True when there was a
+    next day to preselect.
     """
     if not programs.ready(gym_id):
         return False
     try:
         row = programs.assignment(gym_id, athlete_id)
-        program = programs.program_by_id(gym_id, str(row["program_id"])) if row else None
-        order = programs.sequence_of(row)
-        step = programs.next_step(gym_id, athlete_id, row) if row and order else 0
+        offered = programs.for_athlete(programs.programs(gym_id), athlete_id)
+        following = programs.next_step(gym_id, athlete_id, row) if row else 0
     except Exception:
         return False
-    if not row or not program or not order:
+    choices = programs.choices(offered, row, following)
+    if not choices:
         return False
 
     session_id = str(session["id"])
     catalogue = {str(e["id"]): e for e in _catalogue(gym_id)}
+    upcoming = next((i for i, c in enumerate(choices) if c["next"]), None)
     with st.container(border=True):
-        st.markdown(f"**📋 {fmt.md(str(program.get('name') or ''))}**")
-        st.caption("Σειρά ημερών: " + "-".join(str(n) for n in order))
+        st.markdown("**📋 Από πρόγραμμα**")
         chosen = st.selectbox(
-            "Ποια μέρα του προγράμματος;",
-            options=list(range(len(order))),
-            index=step,
-            format_func=lambda i: f"{programs.day_label(programs.day_at(program, order[i]), order[i])}"
-            + (" — η επόμενη" if i == step else ""),
+            "Ποια προπόνηση;",
+            options=list(range(len(choices))),
+            index=upcoming,
+            format_func=lambda i: programs.choice_label(choices[i]),
+            placeholder="Διάλεξε προπόνηση",
             key=f"log_prog_step_{session_id}",
         )
-        day = programs.day_at(program, order[int(chosen)])
-        items = (day or {}).get("items") or []
+        if chosen is None:
+            return False
+        choice = choices[int(chosen)]
+        day = choice["day"] or {}
+        items = day.get("items") or []
         if items:
             st.markdown("\n".join(
                 f"- {fmt.md(_labelled(catalogue.get(str(i.get('exercise_id'))) or {}, str(i.get('equipment') or '')))}"
@@ -3313,10 +3317,11 @@ def _program_offer(gym_id: str, athlete_id: str, session: dict[str, Any]) -> boo
         else:
             st.caption("Αυτή η μέρα δεν έχει ασκήσεις ακόμα.")
         if st.button("Ξεκίνα με το πρόγραμμα", key="log_prog_start", type="primary", disabled=not items):
+            counts = choice["step"] is not None
             try:
                 count = programs.start_day(
-                    gym_id, session_id, row, int(chosen), day or {},
-                    title="" if session.get("title") else programs.day_label(day, order[int(chosen)]),
+                    gym_id, session_id, row if counts else None, choice["step"] or 0, day,
+                    title="" if session.get("title") else programs.day_label(day, choice["position"]),
                 )
             except Exception as exc:
                 ui.notice(_NOTICE, "error", f"Το πρόγραμμα δεν μπήκε: {exc}")
@@ -3325,7 +3330,7 @@ def _program_offer(gym_id: str, athlete_id: str, session: dict[str, Any]) -> boo
             _forget_recent(gym_id, athlete_id)
             ui.notice(_NOTICE, "ok", f"Μπήκαν {count} ασκήσεις από το πρόγραμμα.")
             st.rerun()
-    return True
+    return upcoming is not None
 
 
 def _workout(gym_id: str, athlete: dict[str, Any], session: dict[str, Any]) -> None:

@@ -100,6 +100,11 @@ html { font-size: 17px; }
    2.6:1 on this orange. Dark on it is 7.5:1. */
 [data-testid^="stBaseButton-primary"], [data-testid^="stBaseButton-primary"] * { color: #140A02 !important; }
 
+/* «Νέα προπόνηση» is on every row of the roster: solid, it is ten orange slabs
+   and no primary action. Outlined there, solid everywhere else. */
+[class*="st-key-athlete_log_"] button { background: #2E1A0C !important; border: 1px solid #FF7A1A !important; }
+[class*="st-key-athlete_log_"] button, [class*="st-key-athlete_log_"] button * { color: #F6F1EC !important; }
+
 /* The exercise being logged (views/log.py, key log_active_card): one card on
    the screen is open, and it is found at a glance between sets. */
 .st-key-log_active_card, .st-key-log_active_card_2 {

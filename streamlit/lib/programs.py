@@ -1,9 +1,10 @@
 """Programmes (ασκησιολόγια): what the owner prescribes, and which day comes next.
 
 A programme is numbered days, each a list of exercises with sets, reps and
-kilos, and it belongs to ONE athlete (programs.athlete_id): the gym asked for
-programmes written for a person, not general templates. It is followed in an
-order — «1-2-3», «1-2-1-3» — and a new workout for that athlete offers the
+kilos. It is written for ONE athlete (programs.athlete_id) and is offered to
+nobody else, or it is general (athlete_id NULL) and is offered to everyone: a
+coach starts a workout from it, or copies it to one athlete and changes the
+kilos. It is followed in an order — «1-2-3», «1-2-1-3» — and a new workout for that athlete offers the
 next step of the order. The
 coach takes it or logs something else: a programme fills an empty workout, it
 never fences one.
@@ -192,6 +193,46 @@ def day_at(program: dict[str, Any] | None, position: int) -> dict[str, Any] | No
     return next((d for d in (program or {}).get("days", []) if fmt.integer(d.get("position")) == position), None)
 
 
+def for_athlete(found: list[dict[str, Any]], athlete_id: str) -> list[dict[str, Any]]:
+    """What this athlete may be offered: their own programmes, then the general
+    ones, never another athlete's. A general one comes back naming this athlete,
+    so a day of it starts their workout, and flagged, so a screen can say so."""
+    own = [p for p in found if str(p.get("athlete_id") or "") == athlete_id]
+    return own + [dict(p, athlete_id=athlete_id, general=True) for p in found if not p.get("athlete_id")]
+
+
+def choices(
+    offered: list[dict[str, Any]], row: dict[str, Any] | None, following: int
+) -> list[dict[str, Any]]:
+    """Every day an empty workout can start from; `programDayChoices` in
+    src/domain/recap.ts is the same rule.
+
+    The followed programme first, step by step in its order, with the step it
+    expects marked `next`; then the days of the athlete's other programmes and
+    of the general ones. Those carry step None: they fill the workout and move
+    no order.
+    """
+    followed = next((p for p in offered if row and str(p["id"]) == str(row["program_id"])), None)
+    order = sequence_of(row) if followed else []
+    out = [{"program": followed, "day": day_at(followed, position), "position": position,
+            "step": step, "next": step == following} for step, position in enumerate(order)]
+    for program in offered:
+        for day in program.get("days", []):
+            position = fmt.integer(day.get("position"))
+            if day.get("items") and not (program is followed and position in order):
+                out.append({"program": program, "day": day, "position": position, "step": None, "next": False})
+    return out
+
+
+def choice_label(choice: dict[str, Any]) -> str:
+    """«1η Προπόνηση · Ημέρα 1 (η επόμενη)»."""
+    program = choice["program"]
+    label = f"{program.get('name') or ''} · {day_label(choice['day'], choice['position'])}"
+    if choice["next"]:
+        return f"{label} (η επόμενη)"
+    return f"{label} (γενικό)" if program.get("general") else label
+
+
 def day_label(day: dict[str, Any] | None, position: int | None = None) -> str:
     """«Ημέρα 2 · Πόδια»."""
     number = position if position is not None else fmt.integer((day or {}).get("position"))
@@ -289,18 +330,18 @@ def _extend_default_order(gym_id: str, program: dict[str, Any], position: int) -
     1-2 becomes 1-2-3 by itself; an order the owner wrote by hand (1-2-1) is
     theirs, and is left as it is.
     """
-    athlete_id = str(program.get("athlete_id") or "")
-    if not athlete_id:
-        return
     try:
-        row = assignment(gym_id, athlete_id)
+        # By programme, not by athlete: a general one may have several followers.
+        rows = (
+            db.client().table("athlete_programs").select("id, sequence").eq("gym_id", gym_id)
+            .eq("program_id", program["id"]).is_("deleted_at", "null").execute().data or []
+        )
     except Exception:
         return
-    if not row or str(row.get("program_id")) != str(program["id"]):
-        return
-    if sequence_of(row) == list(range(1, position)):
-        db.client().table("athlete_programs").update({"sequence": list(range(1, position + 1))}).eq(
-            "gym_id", gym_id).eq("id", row["id"]).execute()
+    for row in rows:
+        if sequence_of(row) == list(range(1, position)):
+            db.client().table("athlete_programs").update({"sequence": list(range(1, position + 1))}).eq(
+                "gym_id", gym_id).eq("id", row["id"]).execute()
 
 
 def add_item(gym_id: str, day: dict[str, Any], values: dict[str, Any]) -> None:
@@ -329,8 +370,10 @@ def restore(gym_id: str, table: str, row_id: str) -> None:
     forget()
 
 
-def copy_for_athlete(gym_id: str, program: dict[str, Any], athlete_id: str, name: str = "") -> str:
-    """Another athlete's programme copied to this one, days and kilos and all, to adjust."""
+def copy_for_athlete(
+    gym_id: str, program: dict[str, Any], athlete_id: str | None, name: str = ""
+) -> str:
+    """A programme copied to this athlete, or to a general one, days and kilos and all, to adjust."""
     new_id = create_program(gym_id, (name or str(program["name"]))[:120], athlete_id)
     client = db.client()
     for day in program.get("days", []):
@@ -352,9 +395,11 @@ def copy_for_athlete(gym_id: str, program: dict[str, Any], athlete_id: str, name
 
 
 def new_for_athlete(
-    gym_id: str, athlete_id: str, name: str, copy_of: dict[str, Any] | None = None
+    gym_id: str, athlete_id: str | None, name: str, copy_of: dict[str, Any] | None = None
 ) -> str:
     """A programme for this athlete, empty with Ημέρα 1 or copied from another, and put in use.
+
+    `athlete_id` None makes a general one, which nobody follows until told to.
 
     Assigned at once, in the plain order of its days, unless the athlete
     already follows a programme: then it waits to be chosen on their sheet.
@@ -364,7 +409,7 @@ def new_for_athlete(
     else:
         program_id = create_program(gym_id, name, athlete_id)
         add_day(gym_id, {"id": program_id, "days": []})
-    if not assignment(gym_id, athlete_id):
+    if athlete_id and not assignment(gym_id, athlete_id):
         program = program_by_id(gym_id, program_id) or {"days": []}
         positions = [fmt.integer(d.get("position")) or 0 for d in program.get("days", [])] or [1]
         assign(gym_id, athlete_id, program_id, positions)

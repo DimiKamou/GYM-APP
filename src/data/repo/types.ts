@@ -380,8 +380,9 @@ export interface ProgramStore {
   assignment(gymId: Uuid, athleteId: Uuid): Promise<AthleteProgram | null>
   /** The step of the order the athlete's latest workout under this assignment was. */
   lastStep(gymId: Uuid, athleteId: Uuid, assignmentId: Uuid): Promise<number | null>
-  /** Empty with Ημέρα 1, or a copy of another programme; assigned at once if none is. */
-  createForAthlete(gymId: Uuid, athleteId: Uuid, name: string, copyOf?: ProgramTree | null): Promise<Uuid>
+  /** Empty with Ημέρα 1, or a copy of another programme; assigned at once if none is.
+   *  `athleteId` null makes a general one, which nobody follows until told to. */
+  createForAthlete(gymId: Uuid, athleteId: Uuid | null, name: string, copyOf?: ProgramTree | null): Promise<Uuid>
   rename(gymId: Uuid, programId: Uuid, name: string): Promise<WriteState>
   addDay(gymId: Uuid, program: ProgramTree, name?: string): Promise<WriteState>
   addItem(gymId: Uuid, day: ProgramDayTree, input: NewProgramItemInput): Promise<WriteState>

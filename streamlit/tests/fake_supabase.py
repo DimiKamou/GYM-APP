@@ -301,6 +301,11 @@ class _Query:
         self._rows = self._rows[:count]
         return self
 
+    def range(self, start: int, end: int) -> "_Query":
+        """Both ends included, as PostgREST reads it."""
+        self._rows = self._rows[start:end + 1]
+        return self
+
     # --- execution -----------------------------------------------------
     def execute(self) -> _Response:
         ROUND_TRIPS.append(f"{self._mode}:{self._table}")
