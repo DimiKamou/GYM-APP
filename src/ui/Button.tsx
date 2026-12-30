@@ -17,7 +17,7 @@ import { Spinner } from '@/ui/Spinner'
 
 export type ButtonVariant =
   | 'primary'
-  /** Orange, the 30: an action repeated on every row of a list, where purple would be ten 10s. */
+  /** Outlined orange, the 30: an action repeated on every row of a list, where solid would be ten 10s. */
   | 'brand'
   | 'secondary'
   | 'quiet'

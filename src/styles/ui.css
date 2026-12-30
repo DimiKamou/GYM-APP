@@ -343,7 +343,7 @@
 }
 
 .th-chip--selected {
-  /* Purple, the 30: a selection is structure. Orange is kept for the one action per screen. */
+  /* Tinted, not filled: a selection is structure. Solid orange is the one action per screen. */
   background: var(--th-brand-soft);
   border-color: var(--th-brand);
   color: var(--th-ink);

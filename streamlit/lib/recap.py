@@ -250,17 +250,31 @@ def card_lines(
     return [parts for parts in found if parts]
 
 
-def workout_heading(session: dict[str, Any], names: dict[str, str], today: date) -> str:
+def groups_label(names: list[str]) -> str:
+    """«Στήθος · Τρικέφαλοι»: what a workout was, each group once, in workout order.
+
+    Three at most, then «+2»: past that it is a list again. The same rule as
+    `workoutGroups` in src/domain/recap.ts.
+    """
+    groups = list(dict.fromkeys(name for name in names if name))
+    more = f" +{len(groups) - 3}" if len(groups) > 3 else ""
+    return " · ".join(groups[:3]) + more
+
+
+def workout_heading(
+    session: dict[str, Any], names: dict[str, str], today: date, groups: str = ""
+) -> str:
     """«Τρίτη 13 Οκτ · Μαρία · Πόδια»: the day and who it is credited to, always both.
 
     credited_to before logged_by, as everywhere else that names a workout's
     coach: a session Μαρία typed and re-credited to Νίκος is Νίκος's.
+    `groups` stands in for the title of a workout that has none.
     """
     day = fmt.parse_local_date(session.get("local_date"))
     when = f"{WEEKDAYS_EL[day.weekday()]} {fmt.format_day(day, today)}" if day else fmt.EMPTY
     who = fmt.author_of(names, session.get("credited_to") or session.get("logged_by"))
     heading = f"{when} · {who}"
-    title = str(session.get("title") or "").strip()
+    title = str(session.get("title") or "").strip() or groups
     return f"{heading} · {title}" if title else heading
 
 

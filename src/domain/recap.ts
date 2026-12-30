@@ -180,6 +180,20 @@ export function workoutLines(blocks: readonly Block[], sets: readonly WorkoutSet
   )
 }
 
+/** Past this many, the name of a workout is a list again and the row cuts it anyway. */
+const NAMED_GROUPS = 3
+
+/**
+ * «Στήθος · Τρικέφαλοι»: what an untitled workout was, by the groups trained, in workout order.
+ * Null when nothing was done yet or nothing done has a group.
+ */
+export function workoutGroups(blocks: readonly Block[], sets: readonly WorkoutSet[], ctx: RecapContext): string | null {
+  const groups = [...new Set(workoutEntries(blocks, sets, ctx).flatMap((entry) => entry.group ?? []))]
+  if (groups.length === 0) return null
+  const rest = groups.length - NAMED_GROUPS
+  return groups.slice(0, NAMED_GROUPS).join(' · ') + (rest > 0 ? ` +${rest}` : '')
+}
+
 /** What a programme prescribes, the way the owner says it: «3×12 · 60 kg», «3×45 δευτ.». */
 export function targetText(item: Pick<ProgramItem, 'sets' | 'reps' | 'seconds' | 'loadKg' | 'note'>, locale: Locale = 'el'): string {
   const sets = item.sets || 1

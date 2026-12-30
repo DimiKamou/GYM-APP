@@ -5,15 +5,15 @@ import { useTranslation } from 'react-i18next'
 import { useAuth } from '@/auth/useAuth'
 import { useAthletes, useCapabilities, useExercises, usePrograms, useProgramWrite, useSaveWorkoutAsProgram, useStartProgramDay } from '@/data/hooks'
 import type { ProgramDayTree, ProgramTree } from '@/data/repo/types'
-import { parseDecimal } from '@/domain/parseDecimal'
-import { targetText } from '@/domain/recap'
-import type { Equipment, ProgramItem, Uuid } from '@/domain/types'
+import { targetText, workoutGroups, workoutLines } from '@/domain/recap'
+import type { Uuid } from '@/domain/types'
 import { currentLocale } from '@/i18n'
-import { Button, Card, Chip, EmptyState, Field, Icon, Input, Screen, Segmented, Sheet, Spinner, ToastProvider, useToast } from '@/ui'
+import { Button, Card, EmptyState, Field, Icon, Input, Screen, Sheet, Spinner, ToastProvider, useToast } from '@/ui'
 import { ExercisePicker, exerciseName } from '@/screens/log/ExercisePicker'
 import { dayLabel } from '@/screens/log/StartFrom'
 import { workoutHeading } from '@/screens/history/HistoryViews'
 import { blocksWithSets, useHistory, type Workout } from '@/screens/history/workouts'
+import { ItemSheet, type ItemDraft } from '@/screens/programs/ItemSheet'
 import { LibraryTabs } from '@/screens/library/LibraryTabs'
 import { todayIn } from '@/screens/calendar/WeekStrip'
 
@@ -43,8 +43,6 @@ export function ProgramsScreen() {
     </ToastProvider>
   )
 }
-
-type ItemDraft = { day: ProgramDayTree; item?: ProgramItem; exerciseId: Uuid }
 
 function ProgramsBody() {
   const { t } = useTranslation()
@@ -292,126 +290,6 @@ function ProgramsBody() {
   )
 }
 
-type ItemInput = { equipment: Equipment | null; sets: number; reps: number | null; seconds: number | null; loadKg: number | null; note: string | null }
-
-function ItemSheet({
-  draft,
-  exerciseLabel,
-  tools,
-  busy,
-  onClose,
-  onSave,
-  onRemove,
-}: {
-  draft: ItemDraft | null
-  exerciseLabel: string
-  tools: readonly Equipment[]
-  busy: boolean
-  onClose: () => void
-  onSave: (input: ItemInput) => Promise<void>
-  onRemove?: () => void
-}) {
-  const item = draft?.item
-  const key = draft ? `${draft.day.id}-${item?.id ?? draft.exerciseId}` : 'none'
-  return (
-    <Sheet open={draft !== null} onClose={onClose} title={exerciseLabel}>
-      {draft ? <ItemForm key={key} item={item} tools={tools} busy={busy} onSave={onSave} onRemove={onRemove} /> : null}
-    </Sheet>
-  )
-}
-
-function ItemForm({
-  item,
-  tools,
-  busy,
-  onSave,
-  onRemove,
-}: {
-  item?: ProgramItem
-  tools: readonly Equipment[]
-  busy: boolean
-  onSave: (input: ItemInput) => Promise<void>
-  onRemove?: () => void
-}) {
-  const { t } = useTranslation()
-  const [measure, setMeasure] = useState<'reps' | 'time'>(item?.seconds ? 'time' : 'reps')
-  const [sets, setSets] = useState(String(item?.sets ?? 3))
-  const [count, setCount] = useState(String(item?.seconds ?? item?.reps ?? ''))
-  const [kilos, setKilos] = useState(item?.loadKg != null ? String(item.loadKg).replace('.', ',') : '')
-  const [tool, setTool] = useState<Equipment | null>(item?.equipment ?? (tools.length === 1 ? tools[0] : null))
-  const [note, setNote] = useState(item?.note ?? '')
-  const [error, setError] = useState<string | null>(null)
-
-  async function save() {
-    const setCount = Number.parseInt(sets, 10)
-    const amount = count.trim() === '' ? null : Number.parseInt(count, 10)
-    // A Greek coach types «62,5»; Number() would make it NaN (CLAUDE.md).
-    const load = kilos.trim() === '' ? null : parseDecimal(kilos)
-    if (!Number.isInteger(setCount) || setCount < 1 || setCount > 20) return setError(t('programs.badSets'))
-    if (amount !== null && (!Number.isInteger(amount) || amount < 1)) return setError(t('programs.badAmount'))
-    if (kilos.trim() !== '' && load === null) return setError(t('programs.badKilos'))
-    setError(null)
-    await onSave({
-      equipment: tool,
-      sets: setCount,
-      reps: measure === 'reps' ? amount : null,
-      seconds: measure === 'time' ? amount : null,
-      loadKg: load,
-      note: note.trim() || null,
-    })
-  }
-
-  return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-      {tools.length >= 2 ? (
-        <Field label={t('log.tool')}>
-          {() => (
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-              {tools.map((option) => (
-                <Chip key={option} selected={tool === option} onClick={() => setTool(option)}>
-                  {t(`equipmentTypes.${option}`)}
-                </Chip>
-              ))}
-            </div>
-          )}
-        </Field>
-      ) : null}
-      <Segmented
-        label={t('log.measure')}
-        value={measure}
-        options={[
-          { value: 'reps', label: t('log.measureReps') },
-          { value: 'time', label: t('log.measureTime') },
-        ]}
-        onChange={setMeasure}
-      />
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 8 }}>
-        <Field label={t('programs.sets')}>
-          <Input inputMode="numeric" value={sets} onChange={(event) => setSets(event.target.value)} />
-        </Field>
-        <Field label={measure === 'reps' ? t('log.reps') : t('log.seconds')}>
-          <Input inputMode="numeric" value={count} onChange={(event) => setCount(event.target.value)} />
-        </Field>
-        <Field label={t('log.kg')}>
-          <Input inputMode="decimal" value={kilos} onChange={(event) => setKilos(event.target.value)} />
-        </Field>
-      </div>
-      <Field label={t('common.notes')}>
-        <Input value={note} maxLength={240} onChange={(event) => setNote(event.target.value)} />
-      </Field>
-      {error ? <p role="status" style={{ ...muted, color: 'var(--th-danger)' }}>{error}</p> : null}
-      <Button variant="primary" loading={busy} disabled={busy} onClick={() => void save()}>
-        {t('common.save')}
-      </Button>
-      {onRemove ? (
-        <Button variant="dangerQuiet" icon="trash" onClick={onRemove}>
-          {t('programs.removeItem')}
-        </Button>
-      ) : null}
-    </div>
-  )
-}
-
 /** As many as the log's own list of old days goes back for, before it is a scroll and not a choice. */
 const PAST_WORKOUTS = 40
 
@@ -442,11 +320,29 @@ function CreateSheet({
   const past = (history?.workouts ?? []).slice(0, PAST_WORKOUTS)
   const [error, setError] = useState<string | null>(null)
 
+  const pastLabel = (w: Workout): string => {
+    const groups = history && !w.session.title?.trim() ? workoutGroups(w.blocks, w.sets, history.ctx) : null
+    return [history ? workoutHeading(w, history.names, history.ctx.locale) : null, groups].filter(Boolean).join(' · ')
+  }
+  const picked = past.find((w) => w.session.id === copyId)
+  const copied = programs.find((p) => p.id === copyId)
+  const preview =
+    picked && history
+      ? { heading: pastLabel(picked), lines: workoutLines(picked.blocks, picked.sets, history.ctx) }
+      : copied
+        ? {
+            heading: copied.name,
+            lines: copied.days.map(
+              (d) => `${dayLabel(t('programs.day'), d.position, d.name)} · ${t('counts.exercise', { count: d.items.length })}`,
+            ),
+          }
+        : null
+
   async function create() {
     if (!athleteId) return setError(t('programs.forWhom'))
     if (name.trim() === '') return setError(t('programs.nameRequired'))
     setError(null)
-    await onCreate(athleteId, name, past.find((w) => w.session.id === copyId) ?? programs.find((p) => p.id === copyId) ?? null)
+    await onCreate(athleteId, name, picked ?? copied ?? null)
     setName('')
     setCopyId('')
   }
@@ -488,7 +384,7 @@ function CreateSheet({
                 <optgroup label={t('programs.pastWorkouts')}>
                   {past.map((w) => (
                     <option key={w.session.id} value={w.session.id}>
-                      {workoutHeading(w, history.names, history.ctx.locale)}
+                      {pastLabel(w)}
                     </option>
                   ))}
                 </optgroup>
@@ -505,6 +401,18 @@ function CreateSheet({
             </select>
           )}
         </Field>
+        {preview ? (
+          <Card>
+            <div data-testid="source-preview" style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+              <strong style={{ fontSize: 'var(--th-text-sm)' }}>{preview.heading}</strong>
+              {preview.lines.map((text, i) => (
+                <p key={i} className="num" style={muted}>
+                  {text}
+                </p>
+              ))}
+            </div>
+          </Card>
+        ) : null}
         {error ? <p role="status" style={{ ...muted, color: 'var(--th-danger)' }}>{error}</p> : null}
         <Button variant="primary" loading={busy} disabled={busy} onClick={() => void create()}>
           {t('programs.create')}

@@ -16,15 +16,17 @@ import type { ProgramDayTree, ProgramTree } from '@/data/repo/types'
 import { parseSequence, targetText } from '@/domain/recap'
 import type { Athlete } from '@/domain/types'
 import { currentLocale } from '@/i18n'
-import { Button, Card, Chip, Field, Input } from '@/ui'
+import { Button, Card, Chip, Field, Icon, Input } from '@/ui'
 import { exerciseName } from '@/screens/log/ExercisePicker'
+import { ItemSheet, type ItemDraft } from '@/screens/programs/ItemSheet'
 import { todayIn } from '@/screens/calendar/WeekStrip'
 import { dayLabel } from '@/screens/log/StartFrom'
 
 /**
  * The athlete's programme on their sheet (013): which one they follow, in which order of days,
  * and the day their next workout will offer. Programmes belong to one athlete (#31), so only
- * theirs are offered here; writing one happens on the Προγράμματα screen.
+ * theirs are offered here. The owner corrects an exercise's targets in place; days and new
+ * exercises are written on the Προγράμματα screen.
  *
  * Owner-only writes, as 013's RESTRICTIVE policies say; a trainer reads the same card.
  */
@@ -46,10 +48,13 @@ export function ProgramCard({ athlete }: { athlete: Athlete }) {
   const [order, setOrder] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   // The athlete screen has no toast layer; a start that failed says so where it was tapped.
+  const [draft, setDraft] = useState<ItemDraft | null>(null)
+  const [saveFailed, setSaveFailed] = useState(false)
   const [startFailed, setStartFailed] = useState<string | null>(null)
 
   if (!caps.programs) return null
   const isOwner = membership?.role === 'owner'
+  const exerciseOf = (id: string) => exercises.data?.find((e) => e.id === id)
   const own = (programs.data ?? []).filter((p) => p.athleteId === athlete.id)
   const current = assignment.data ? own.find((p) => p.id === assignment.data?.programId) : undefined
 
@@ -173,17 +178,34 @@ export function ProgramCard({ athlete }: { athlete: Athlete }) {
                     {isNext ? ` — ${t('programs.next')}` : ''}
                   </span>
                   {day.items.length === 0 ? <p style={muted}>{t('programs.noItems')}</p> : null}
-                  {day.items.map((item) => (
-                    <p key={item.id} className="num" style={{ ...muted, color: 'var(--th-ink)' }}>
-                      {[
-                        exerciseName(exercises.data?.find((e) => e.id === item.exerciseId), locale),
-                        item.equipment ? t(`equipmentTypes.${item.equipment}`) : null,
-                        targetText(item, locale),
-                      ]
-                        .filter(Boolean)
-                        .join(' · ')}
-                    </p>
-                  ))}
+                  {day.items.map((item) => {
+                    const text = [
+                      exerciseName(exerciseOf(item.exerciseId), locale),
+                      item.equipment ? t(`equipmentTypes.${item.equipment}`) : null,
+                      targetText(item, locale),
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')
+                    return isOwner ? (
+                      <button
+                        key={item.id}
+                        type="button"
+                        className="th-tap num"
+                        onClick={() => {
+                          setSaveFailed(false)
+                          setDraft({ day, item, exerciseId: item.exerciseId })
+                        }}
+                        style={{ ...muted, color: 'var(--th-ink)', textAlign: 'left', minHeight: 44, display: 'flex', alignItems: 'center', gap: 6 }}
+                      >
+                        <Icon name="edit" size={16} />
+                        {text}
+                      </button>
+                    ) : (
+                      <p key={item.id} className="num" style={{ ...muted, color: 'var(--th-ink)' }}>
+                        {text}
+                      </p>
+                    )
+                  })}
                   {day.items.length > 0 ? (
                     <Button
                       variant="secondary"
@@ -207,6 +229,21 @@ export function ProgramCard({ athlete }: { athlete: Athlete }) {
           </div>
         </Card>
       ))}
+
+      <ItemSheet
+        draft={draft}
+        exerciseLabel={draft ? exerciseName(exerciseOf(draft.exerciseId), locale) : ''}
+        tools={draft ? (exerciseOf(draft.exerciseId)?.equipmentOptions ?? []) : []}
+        busy={write.isPending}
+        failed={saveFailed}
+        onClose={() => setDraft(null)}
+        onSave={async (input) => {
+          if (!draft?.item) return
+          const state = await write.mutateAsync({ kind: 'updateItem', itemId: draft.item.id, patch: input })
+          setSaveFailed(state === 'failed')
+          if (state !== 'failed') setDraft(null)
+        }}
+      />
     </section>
   )
 }

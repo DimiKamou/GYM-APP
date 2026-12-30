@@ -20,6 +20,9 @@ from lib import db, exercises, fmt, gym, history, nav, programs, recap, ui
 
 _NOTICE = "programs_notice"
 _OPEN_KEY = "programs_open"
+# The one programme exercise open for editing; one at a time, so a sheet with five
+# programmes does not draw a form for every line of them.
+_EDIT_KEY = "programs_edit"
 
 
 def _restore(payload: dict[str, Any]) -> None:
@@ -44,6 +47,86 @@ def _item_line(item: dict[str, Any], catalogue: dict[str, dict[str, Any]], group
     group = group_names.get(str(item.get("muscle_group_id") or ""), "")
     label = log._labelled(exercise or {}, str(item.get("equipment") or ""))
     return " · ".join(part for part in (group, label, programs.target_text(item)) if part)
+
+
+def _prescription_boxes(suffix: str, item: dict[str, Any] | None = None) -> tuple[Any, ...]:
+    """σετ, επαναλήψεις, κιλά, χρόνος, σημείωση — empty for a new exercise, filled for an edit."""
+    item = item or {}
+    load = fmt.decimal(item.get("load_kg"))
+    sets_col, reps_col = st.columns(2)
+    sets = sets_col.number_input("σετ", min_value=1, max_value=programs.MAX_SETS,
+                                 value=fmt.integer(item.get("sets")) or 3, step=1, key=f"prog_sets_{suffix}")
+    reps = reps_col.number_input("επαναλήψεις (0 = με χρόνο)", min_value=0, max_value=1000,
+                                 value=fmt.integer(item.get("reps")) or (0 if item else 12),
+                                 step=1, key=f"prog_reps_{suffix}")
+    kg_col, sec_col = st.columns(2)
+    kg_text = kg_col.text_input("κιλά (προαιρετικά)", value=fmt.format_weight(load) if load else "",
+                                placeholder="π.χ. 60", key=f"prog_kg_{suffix}")
+    # The database's own ceiling: a longer hold saved from a workout must still open here.
+    seconds = sec_col.number_input("δευτερόλεπτα (για χρόνο)", min_value=0, max_value=86400,
+                                   value=fmt.integer(item.get("seconds")) or 0, step=5, key=f"prog_sec_{suffix}")
+    note = st.text_input("Σημείωση (προαιρετική)", value=str(item.get("note") or ""), max_chars=240,
+                         key=f"prog_note_{suffix}")
+    return sets, reps, kg_text, seconds, note
+
+
+def _prescribed(typed: tuple[Any, ...]) -> dict[str, Any]:
+    """The boxes as columns, or a ValueError that says which one cannot be read."""
+    sets, reps, kg_text, seconds, note = typed
+    load = None
+    if (kg_text or "").strip():
+        load = fmt.decimal(kg_text)
+        if load is None or load < 0 or load > 1000:
+            raise ValueError("Τα κιλά δεν διαβάζονται — π.χ. 72,5.")
+    if not int(reps) and not int(seconds):
+        raise ValueError("Γράψε επαναλήψεις ή δευτερόλεπτα.")
+    return {
+        "sets": int(sets),
+        "reps": int(reps) or None,
+        "seconds": int(seconds) or None,
+        "load_kg": round(load, 2) if load else None,
+        "note": (note or "").strip() or None,
+    }
+
+
+def _edit_item(gym_id: str, program_id: str, item: dict[str, Any], exercise: dict[str, Any] | None) -> None:
+    """One exercise of a day, changed in place. Another exercise is ✕ and «+ Άσκηση»."""
+    item_id = str(item["id"])
+    tool = str(item.get("equipment") or "")
+    tools = exercises.offered_tools(gym_id, exercise) if exercise else []
+    if tool and tool not in tools:
+        tools = [tool, *tools]
+    with st.form(f"prog_edit_{item_id}"):
+        if tools:
+            tool = st.selectbox(
+                "Όργανο", options=tools, index=tools.index(tool) if tool else None,
+                format_func=lambda key: exercises.EQUIPMENT_LABELS.get(key, key),
+                placeholder="Διάλεξε όργανο", key=f"prog_edit_tool_{item_id}",
+            ) or ""
+        typed = _prescription_boxes(item_id, item)
+        buttons = st.container(horizontal=True)
+        saved = buttons.form_submit_button("Αποθήκευση", type="primary")
+        cancelled = buttons.form_submit_button("Άκυρο")
+    if cancelled:
+        st.session_state.pop(_EDIT_KEY, None)
+        st.rerun()
+    if not saved:
+        return
+    try:
+        values = {**_prescribed(typed), "equipment": tool or None}
+    except ValueError as exc:
+        st.error(str(exc))
+        return
+    try:
+        programs.update_item(gym_id, item_id, values)
+    except Exception as exc:
+        # Left open, with what was typed still in it.
+        st.error(f"Η άσκηση δεν άλλαξε: {exc}")
+        return
+    st.session_state.pop(_EDIT_KEY, None)
+    st.session_state[_OPEN_KEY] = program_id
+    ui.notice(_NOTICE, "ok", f"Άλλαξε: {fmt.exercise_name(exercise)}")
+    st.rerun()
 
 
 def _item_form(gym_id: str, day: dict[str, Any]) -> None:
@@ -81,41 +164,19 @@ def _item_form(gym_id: str, day: dict[str, Any]) -> None:
         group_id = filed[0][0] if filed else None
 
     with st.form(f"prog_item_{day_id}", clear_on_submit=True):
-        sets_col, reps_col = st.columns(2)
-        sets = sets_col.number_input("σετ", min_value=1, max_value=programs.MAX_SETS, value=3, step=1,
-                                     key=f"prog_sets_{day_id}")
-        reps = reps_col.number_input("επαναλήψεις (0 = με χρόνο)", min_value=0, max_value=1000, value=12,
-                                     step=1, key=f"prog_reps_{day_id}")
-        kg_col, sec_col = st.columns(2)
-        kg_text = kg_col.text_input("κιλά (προαιρετικά)", placeholder="π.χ. 60", key=f"prog_kg_{day_id}")
-        seconds = sec_col.number_input("δευτερόλεπτα (για χρόνο)", min_value=0, max_value=3600, value=0,
-                                       step=5, key=f"prog_sec_{day_id}")
-        note = st.text_input("Σημείωση (προαιρετική)", max_chars=240, key=f"prog_note_{day_id}")
+        typed = _prescription_boxes(day_id)
         added = st.form_submit_button("Προσθήκη στη μέρα", type="primary")
     if not added:
         return
     if exercise is None or not tool:
         st.error("Διάλεξε άσκηση και όργανο.")
         return
-    load = None
-    if (kg_text or "").strip():
-        load = fmt.decimal(kg_text)
-        if load is None or load < 0 or load > 1000:
-            st.error("Τα κιλά δεν διαβάζονται — π.χ. 72,5.")
-            return
-    if not int(reps) and not int(seconds):
-        st.error("Γράψε επαναλήψεις ή δευτερόλεπτα.")
+    try:
+        prescribed = _prescribed(typed)
+    except ValueError as exc:
+        st.error(str(exc))
         return
-    values = {
-        "exercise_id": exercise["id"],
-        "equipment": tool,
-        "muscle_group_id": group_id,
-        "sets": int(sets),
-        "reps": int(reps) or None,
-        "seconds": int(seconds) or None,
-        "load_kg": round(load, 2) if load else None,
-        "note": (note or "").strip() or None,
-    }
+    values = {"exercise_id": exercise["id"], "equipment": tool, "muscle_group_id": group_id, **prescribed}
     try:
         programs.add_item(gym_id, day, values)
     except Exception as exc:
@@ -126,11 +187,11 @@ def _item_form(gym_id: str, day: dict[str, Any]) -> None:
 
 
 def _program(gym_id: str, program: dict[str, Any], owner: bool, catalogue: dict[str, dict[str, Any]],
-             group_names: dict[str, str], athlete_names: dict[str, str]) -> None:
+             group_names: dict[str, str], athlete_names: dict[str, str], in_use: bool = False) -> None:
     program_id = str(program["id"])
     title = str(program.get("name") or "")
     days = program.get("days") or []
-    label = f"📋 {title} · {len(days)} μέρες"
+    label = f"📋 {title} · {len(days)} {'μέρα' if len(days) == 1 else 'μέρες'}" + (" · σε χρήση" if in_use else "")
     following = _following_position(gym_id, program)
     with st.expander(label, expanded=st.session_state.get(_OPEN_KEY) == program_id):
         for day in days:
@@ -140,12 +201,18 @@ def _program(gym_id: str, program: dict[str, Any], owner: bool, catalogue: dict[
             for item in day.get("items") or []:
                 line = st.container(horizontal=True, vertical_alignment="center", wrap=False)
                 line.markdown(f"- {fmt.md(_item_line(item, catalogue, group_names))}", width="stretch")
+                if owner and line.button("✏️", key=f"prog_edit_item_{item['id']}", width=44,
+                                         help="Αλλαγή σετ, επαναλήψεων, κιλών"):
+                    st.session_state[_EDIT_KEY] = str(item["id"])
+                    st.session_state[_OPEN_KEY] = program_id
                 if owner and line.button("✕", key=f"prog_del_item_{item['id']}", width=44):
                     st.session_state[_OPEN_KEY] = program_id
                     _attempt("Η άσκηση δεν βγήκε", programs.soft_delete, gym_id, "program_items", str(item["id"]))
                     ui.undoable(_NOTICE, "Η άσκηση βγήκε από τη μέρα.",
                                 {"table": "program_items", "id": str(item["id"])})
                     st.rerun()
+                if owner and st.session_state.get(_EDIT_KEY) == str(item["id"]):
+                    _edit_item(gym_id, program_id, item, catalogue.get(str(item.get("exercise_id"))))
             if not day.get("items"):
                 st.caption("Καμία άσκηση ακόμα.")
             elif program.get("athlete_id"):
@@ -314,6 +381,27 @@ def render() -> None:
             _program(gym_id, program, owner, catalogue, group_names, athlete_names)
 
 
+def _preview(
+    gym_id: str, session: dict[str, Any] | None, program: dict[str, Any] | None, heading: str
+) -> None:
+    """What «Ξεκίνα από» would copy: a workout's exercises and kilos, or a programme's days."""
+    if session is None:
+        lines = [f"{programs.day_label(d)} · {len(d.get('items') or [])} ασκήσεις"
+                 for d in (program or {}).get("days", [])]
+    else:
+        try:
+            workout = history.workout_of(gym_id, session)
+        except Exception:
+            st.caption("Η προπόνηση δεν φορτώθηκε για προεπισκόπηση.")
+            return
+        lines = recap.workout_lines(
+            workout["blocks"], workout["sets"], workout.get("exercises") or {},
+            workout.get("groups") or {}, workout.get("group_names")) if workout else []
+    with st.container(border=True):
+        st.markdown(f"**{fmt.md(heading)}**")
+        st.markdown("\n".join(f"- {fmt.md(line)}" for line in lines) or "Δεν έγινε κανένα σετ.")
+
+
 def new_program_form(
     gym_id: str,
     athlete_names: dict[str, str],
@@ -346,25 +434,35 @@ def new_program_form(
             past = {}
     coaches = gym.names_or_empty(gym_id) if past else {}
     today = gym.today(gym_id)
-    with st.form(key, clear_on_submit=True):
+    if st.session_state.pop(f"{key}_made", False):
+        # Emptied here, before the boxes are drawn, and only once a programme was made:
+        # clear_on_submit also wipes a form that was refused.
+        st.session_state[f"{key}_name"] = ""
+        st.session_state[f"{key}_source"] = None
+    sources = {str(p["id"]): p for p in found}
+
+    def _source_label(source_id: str) -> str:
+        if source_id in past:
+            session = past[source_id]
+            return f"🏋️ {recap.workout_heading(session, coaches, today, session.get('groups') or '')}"
+        program = sources[source_id]
+        whose = athlete_names.get(str(program.get("athlete_id") or ""))
+        return f"📋 {program.get('name') or ''}" + (f" · {whose}" if whose else "")
+
+    # Outside the form too: a form says nothing until it is sent, and what is in
+    # the workout has to be seen before.
+    source = st.selectbox(
+        "Ξεκίνα από (προαιρετικά)", options=list(past) + list(sources), index=None,
+        format_func=_source_label,
+        placeholder="Κενό πρόγραμμα", key=f"{key}_source",
+        help="🏋️ Προπόνηση του αθλητή: γίνεται η Ημέρα 1, με τα σετ που έγιναν και το καλύτερο σετ ως στόχο. "
+             "📋 Πρόγραμμα: αντιγράφει τις μέρες και τα κιλά, για να τα προσαρμόσεις.",
+    )
+    if source:
+        _preview(gym_id, past.get(source), sources.get(source), _source_label(source))
+    with st.form(key):
         name = st.text_input("Όνομα προγράμματος", placeholder="π.χ. Όγκος — Νοέμβριος", max_chars=120,
                              key=f"{key}_name")
-        sources = {str(p["id"]): p for p in found}
-
-        def _source_label(source_id: str) -> str:
-            if source_id in past:
-                return f"🏋️ {recap.workout_heading(past[source_id], coaches, today)}"
-            program = sources[source_id]
-            whose = athlete_names.get(str(program.get("athlete_id") or ""))
-            return f"📋 {program.get('name') or ''}" + (f" · {whose}" if whose else "")
-
-        source = st.selectbox(
-            "Ξεκίνα από (προαιρετικά)", options=list(past) + list(sources), index=None,
-            format_func=_source_label,
-            placeholder="Κενό πρόγραμμα", key=f"{key}_source",
-            help="🏋️ Προπόνηση του αθλητή: γίνεται η Ημέρα 1, με τα σετ που έγιναν και το καλύτερο σετ ως στόχο. "
-                 "📋 Πρόγραμμα: αντιγράφει τις μέρες και τα κιλά, για να τα προσαρμόσεις.",
-        )
         submitted = st.form_submit_button("Δημιουργία", type="primary")
     if not submitted:
         return
@@ -389,5 +487,6 @@ def new_program_form(
         st.error(f"Το πρόγραμμα δεν φτιάχτηκε: {exc}")
         return
     st.session_state[_OPEN_KEY] = new_id
+    st.session_state[f"{key}_made"] = True
     ui.notice(_NOTICE, "ok", f"Φτιάχτηκε το «{name.strip()}» για {athlete_names.get(str(chosen), '')}.")
     st.rerun()

@@ -88,6 +88,25 @@ def _read(
     return _assemble(client, gym_id, sessions[:_LOOKBACK], WORKOUTS)
 
 
+def _groups_of(client: Any, exercise_ids: list[str]) -> tuple[dict[str, str], dict[str, str]]:
+    """(exercise -> its primary group's name, every group's name); empty when they cannot be read,
+    because a group only names what was already read."""
+    try:
+        links = _in(client, "exercise_muscles", "exercise_id, muscle_group_id, role, deleted_at",
+                    "", "exercise_id", exercise_ids)
+        named = (
+            client.table("muscle_groups")
+            .select("id, name_el, name_en")
+            .is_("deleted_at", "null")
+            .execute()
+            .data
+            or []
+        )
+        return recap.primary_groups(links, named), recap.group_names(named)
+    except Exception:
+        return {}, {}
+
+
 def _assemble(
     client: Any, gym_id: str, sessions: list[dict[str, Any]], limit: int | None
 ) -> list[dict[str, Any]]:
@@ -157,24 +176,7 @@ def _assemble(
         )
     exercises = {str(r["id"]): r for r in found}
 
-    groups: dict[str, str] = {}
-    names_of_groups: dict[str, str] = {}
-    try:
-        links = _in(client, "exercise_muscles", "exercise_id, muscle_group_id, role, deleted_at",
-                    "", "exercise_id", sorted(exercises))
-        named = (
-            client.table("muscle_groups")
-            .select("id, name_el, name_en")
-            .is_("deleted_at", "null")
-            .execute()
-            .data
-            or []
-        )
-        groups = recap.primary_groups(links, named)
-        names_of_groups = recap.group_names(named)
-    except Exception:
-        # The group only prefixes each line; the workouts are already read.
-        groups = {}
+    groups, names_of_groups = _groups_of(client, sorted(exercises))
 
     for workout in picked:
         workout["exercises"] = exercises
@@ -239,9 +241,10 @@ def workouts_between(gym_id: str, athlete_id: str, first: date, last: date) -> l
 def recent_sessions(gym_id: str, athlete_id: str) -> list[dict[str, Any]]:
     """The athlete's latest workouts by name only, newest first, for a list to pick one from.
 
-    Two reads, not workouts_between()'s twenty for a year of sets: the list sits
-    on the athlete's sheet, which has to open fast whether or not it is used.
-    `workout_of` reads the one that was picked.
+    Four small reads, not workouts_between()'s twenty for a year of sets: the
+    list sits on the athlete's sheet, which has to open fast whether or not it is
+    used. Each session carries `groups` («Στήθος · Τρικέφαλοι»), because forty
+    dates by the same coach are not a choice. `workout_of` reads the one picked.
     """
     client = db.client()
     sessions = (
@@ -260,21 +263,41 @@ def recent_sessions(gym_id: str, athlete_id: str) -> list[dict[str, Any]]:
     )
     if not sessions:
         return []
-    filled = {str(b.get("session_id")) for b in _in(
-        client, "blocks", "id, session_id", gym_id, "session_id", [str(s["id"]) for s in sessions])}
-    return [s for s in sessions if str(s["id"]) in filled]
+    blocks = recap._ordered(_in(
+        client, "blocks", block_columns.columns(gym_id, "id, session_id, exercise_id, position"),
+        gym_id, "session_id", [str(s["id"]) for s in sessions]))
+    groups, group_names = _groups_of(client, sorted({str(b.get("exercise_id")) for b in blocks}))
+    trained: dict[str, list[str]] = {}
+    for block in blocks:
+        trained.setdefault(str(block.get("session_id")), []).append(
+            group_names.get(str(block.get("muscle_group_id") or ""))
+            or groups.get(str(block.get("exercise_id")), ""))
+    return [dict(s, groups=recap.groups_label(trained[str(s["id"])]))
+            for s in sessions if str(s["id"]) in trained]
 
 
+@st.cache_data(ttl=120, show_spinner=False)
 def workout_of(gym_id: str, session: dict[str, Any]) -> dict[str, Any] | None:
     """One session with everything done in it; None when no set was."""
     found = _assemble(db.client(), gym_id, [session], 1)
     return found[0] if found else None
 
 
+def groups_in(workout: dict[str, Any]) -> str:
+    """«Στήθος · Τρικέφαλοι» for an assembled workout: only what a set was done of."""
+    done = {str(s.get("block_id")) for s in workout["sets"]}
+    names, primary = workout.get("group_names") or {}, workout.get("groups") or {}
+    return recap.groups_label([
+        names.get(str(b.get("muscle_group_id") or "")) or primary.get(str(b.get("exercise_id")), "")
+        for b in recap._ordered(workout["blocks"]) if str(b["id"]) in done
+    ])
+
+
 def forget(gym_id: str, athlete_id: str) -> None:
     """A workout of this athlete changed: the sheet's latest three are stale."""
     _latest.clear(gym_id, athlete_id)
     recent_sessions.clear(gym_id, athlete_id)
+    workout_of.clear()
     # Every month of this athlete: which one the workout fell in is not known here.
     workouts_between.clear()
 
